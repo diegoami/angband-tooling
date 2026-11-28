@@ -14,6 +14,7 @@ import tempfile
 
 VERSION = "0.2.0"
 ORIGINAL_BORG = "original-c-borg"
+PATCHED_BORG = "patched-borg-c"
 UPSTREAM = "https://github.com/angband/angband"
 BORG = {
     "id": "better-borg-c",
@@ -25,6 +26,7 @@ ENGINE = {
     "upstream_revision": "574b618c3bfec595f3503a58f8e488b1c4ae3a46",
 }
 SOURCE_URL = "https://github.com/diegoami/patched-borg-c"
+LEGACY_SOURCE_URL = "https://github.com/diegoami/better-borg-c"
 HARNESS = "tools/measure-native.py"
 TOOL_HASHES = {
     "measure-native.py": "e2dc894b852410fb457f941a849b0894353b15935104b0a439749bcaef82ccad",
@@ -202,7 +204,8 @@ def run(args):
     borg = descriptor.get("borg")
     if not isinstance(borg, dict) or not isinstance(borg.get("id"), str):
         raise ValueError(f"{specimen} must identify its Borg in 'borg.id'")
-    if borg["id"] != args.borg:
+    selector = BORG["id"] if args.borg == PATCHED_BORG else args.borg
+    if borg["id"] != selector:
         raise ValueError(
             f"--borg {args.borg} conflicts with specimen Borg {borg['id']!r}. "
             f"Select --borg {borg['id']} or supply a specimen for {args.borg}"
@@ -217,9 +220,10 @@ def run(args):
     else:
         expected_engine = ENGINE
         if borg != BORG:
-            raise ValueError(f"{specimen} must pin the better-borg-c revision {BORG['revision']}")
+            raise ValueError(f"{specimen} must pin the patched-borg-c revision {BORG['revision']}")
         source_url = SOURCE_URL
-    if engine != expected_engine or descriptor.get("adapter") != ADAPTER:
+    adapter = descriptor.get("adapter")
+    if engine != expected_engine or adapter not in (ADAPTER, dict(ADAPTER, source=LEGACY_SOURCE_URL)):
         raise ValueError(
             f"{specimen} must describe the matching Angband engine and observer "
             f"from the native harness at {ADAPTER['revision']}"
@@ -345,7 +349,7 @@ def main():
     if sys.argv[1:2] in (["prepare"], ["pin"]):
         action = sys.argv[1]
         parser = argparse.ArgumentParser(prog=f"headless-runner-c {action}")
-        parser.add_argument("--source", required=True, type=Path, help="pinned better-borg-c Git checkout")
+        parser.add_argument("--source", required=True, type=Path, help="pinned patched-borg-c Git checkout")
         parser.add_argument("--build", required=True, type=Path, help="external observer build directory")
         parser.add_argument("--specimen", required=True, type=Path, help="new specimen JSON path")
         handler = prepare if action == "prepare" else pin
@@ -355,11 +359,11 @@ def main():
     else:
         parser = argparse.ArgumentParser(
             description=__doc__,
-            epilog="Use 'prepare' for vanilla Angband or 'pin' for an existing better-borg-c build.",
+            epilog="Use 'prepare' for vanilla Angband or 'pin' for an existing patched-borg-c build.",
         )
         parser.add_argument("--version", action="version", version=VERSION)
         parser.add_argument(
-            "--borg", default=ORIGINAL_BORG, choices=(ORIGINAL_BORG, BORG["id"]),
+            "--borg", default=ORIGINAL_BORG, choices=(ORIGINAL_BORG, PATCHED_BORG, BORG["id"]),
             help="Borg implementation (default: %(default)s)",
         )
         parser.add_argument("--specimen", required=True, type=Path)

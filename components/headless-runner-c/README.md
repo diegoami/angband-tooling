@@ -1,8 +1,8 @@
 # headless-runner-c
 
 Run a fresh, seeded game with the original C Borg from vanilla Angband or
-select better-borg-c explicitly. Both use Angband's test frontend and the
-better-borg-c measurement observer. The runner is a single executable with
+select patched-borg-c explicitly. Both use Angband's test frontend and the
+patched-borg-c measurement observer. The runner is a single executable with
 Python 3.12 and Git runtime dependencies. Preparing a specimen also requires a Linux C
 toolchain, CMake, Make and X11 development headers (for example `libx11-dev`
 on Debian). The test frontend runs without a display server.
@@ -13,16 +13,16 @@ With `toolkit` set to the absolute path to your angband-tooling checkout:
 
 ```sh
 work=$(mktemp -d /tmp/angband-runner.XXXXXXXX)
-mkdir -p "$work/bin" "$work/unrelated" "$work/better-borg-c"
+mkdir -p "$work/bin" "$work/unrelated" "$work/patched-borg-c"
 install -m 755 "$toolkit/components/headless-runner-c/headless-runner-c" "$work/bin/"
 export PATH="$work/bin:$PATH"
 
 revision=cc4c3e43aa0a863ad2fc4adab8f930277d181900
-git -C "$work/better-borg-c" init -q
-git -C "$work/better-borg-c" fetch --depth=1 https://github.com/diegoami/patched-borg-c.git "$revision"
-git -C "$work/better-borg-c" checkout --detach FETCH_HEAD
+git -C "$work/patched-borg-c" init -q
+git -C "$work/patched-borg-c" fetch --depth=1 https://github.com/diegoami/patched-borg-c.git "$revision"
+git -C "$work/patched-borg-c" checkout --detach FETCH_HEAD
 
-headless-runner-c prepare --source "$work/better-borg-c" \
+headless-runner-c prepare --source "$work/patched-borg-c" \
   --build "$work/vanilla-build" --specimen "$work/vanilla.json"
 ```
 
@@ -45,20 +45,22 @@ The default selector is `original-c-borg`. The verified command exits 0
 and prints the attempt directory and `turn_cap`.
 
 ```sh
-headless-runner-c --borg better-borg-c --specimen "$work/vanilla.json" \
+headless-runner-c --borg patched-borg-c --specimen "$work/vanilla.json" \
   --seed 42 --turn-cap 1000 --timeout 120 --stall-timeout 30 \
   --output-dir "$work/vanilla-mismatch"
 ```
 
 This selector conflict exits 2 before launch or output creation.
 
-## Select better-borg-c
+## Select patched-borg-c
+
+Existing specimens keep their original IDs. The old selector remains an alias.
 
 ```sh
-python3 -I -B "$work/better-borg-c/tools/measure-native.py" prepare \
+python3 -I -B "$work/patched-borg-c/tools/measure-native.py" prepare \
   --ref "$revision" --observe --output "$work/observer-build"
-headless-runner-c pin --source "$work/better-borg-c" --build "$work/observer-build" \
-  --specimen "$work/better-borg-c.json"
+headless-runner-c pin --source "$work/patched-borg-c" --build "$work/observer-build" \
+  --specimen "$work/patched-borg-c.json"
 ```
 
 For an existing compatible observer build, use `pin` with its directory
@@ -70,11 +72,11 @@ launch. Builds may differ across compilers and build locations.
 
 ```sh
 cd "$work/unrelated"
-headless-runner-c --borg better-borg-c --specimen "$work/better-borg-c.json" \
+headless-runner-c --borg patched-borg-c --specimen "$work/patched-borg-c.json" \
   --seed 42 --turn-cap 1000 --timeout 120 --stall-timeout 30 \
   --output-dir "$work/results"
 
-headless-runner-c --borg original-c-borg --specimen "$work/better-borg-c.json" \
+headless-runner-c --borg original-c-borg --specimen "$work/patched-borg-c.json" \
   --seed 42 --turn-cap 1000 --timeout 120 --stall-timeout 30 \
   --output-dir "$work/mismatch"
 ```
@@ -124,7 +126,7 @@ uses the same measurement harness for a separate operation. The toolkit
 references the source checkout and local native build. Upstream code and game
 data retain their original credits and license terms for
 [vanilla Angband](https://github.com/angband/angband/blob/c14fa18b0c94c29904ce834f243a5d2af1152935/docs/copying.rst)
-and [better-borg-c](https://github.com/diegoami/patched-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/docs/copying.rst),
+and [patched-borg-c](https://github.com/diegoami/patched-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/docs/copying.rst),
 including the Angband/GPLv2 licensing and asset exceptions.
 
 The verified operation is a fresh run. Resume, recording, offline viewing,

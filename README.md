@@ -5,7 +5,7 @@ with `--borg` and a local, pinned build with `--specimen`.
 
 | Component | Status |
 | --- | --- |
-| [headless-runner-c](components/headless-runner-c/README.md) | Seeded fresh runs with vanilla Angband by default and an explicit better-borg-c option |
+| [headless-runner-c](components/headless-runner-c/README.md) | Seeded fresh runs with vanilla Angband by default and an explicit patched-borg-c option |
 | [Legacy C frame viewer](components/legacy-c-frame-viewer/README.md) | Offline terminal frames from retained C recordings |
 | headless-runner-rust | Planned for borg-rs and borg-reborn-rs |
 | headless-runner-neo | Planned for the original Neo Borg and Mandos |
