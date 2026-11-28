@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Run a fresh, bounded game with a pinned native C Borg specimen."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+VERSION = "0.1.0"
+BORG = {
+    "id": "better-borg-c",
+    "revision": "cc4c3e43aa0a863ad2fc4adab8f930277d181900",
+}
+ENGINE = {
+    "id": "angband",
+    "revision": BORG["revision"],
+    "upstream_revision": "574b618c3bfec595f3503a58f8e488b1c4ae3a46",
+}
+SOURCE_URL = "https://github.com/diegoami/better-borg-c"
+HARNESS = "tools/measure-native.py"
+TOOL_HASHES = {
+    "measure-native.py": "e2dc894b852410fb457f941a849b0894353b15935104b0a439749bcaef82ccad",
+    "native-observer.c": "a601054b156076d43cb47d62a27a6040ab02e23b5d78875d93e163496665e900",
+    "native-observer.h": "14a5f4576ae19203e482b6fb26d7b38ace0f3d06c54c0cc9f53ee0a60d74043a",
+}
+ADAPTER = {
+    "id": "better-borg-c/measure-native",
+    "version": 1,
+    "source": SOURCE_URL,
+    "revision": BORG["revision"],
+    "entry_point": HARNESS,
+    "frontend": "test",
+    "required_hook": "native measurement observer",
+}
+SPECIMEN_SCHEMA = "angband-tooling/specimen/v1"
+RUN_SCHEMA = "angband-tooling/run/v1"
+CHECKOUT_ENTRY = "components/headless-runner-c/headless-runner-c"
+
+
+def read_object(path, raw=None):
+    value = json.loads(path.read_bytes() if raw is None else raw)
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    return value
+
+
+def write_json(stream, value):
+    json.dump(value, stream, indent=2, sort_keys=True)
+    stream.write("\n")
+
+
+def sha256(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def git_environment():
+    git = shutil.which("git")
+    if git is None:
+        raise ValueError("Install Git to use the pinned native harness")
+    return {
+        "PATH": os.pathsep.join((str(Path(git).resolve().parent), os.defpath)),
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.fsmonitor",
+        "GIT_CONFIG_VALUE_0": "false",
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+    }
+
+
+def check_source(source, env):
+    harness = source / HARNESS
+    if not harness.is_file() or sha256(harness.read_bytes()) != TOOL_HASHES[harness.name]:
+        raise ValueError(f"{harness} must be the original harness at {BORG['revision']}")
+    head = subprocess.run(
+        ["git", "-C", str(source), "rev-parse", "HEAD"],
+        capture_output=True, text=True, env=env,
+    )
+    if head.returncode or head.stdout.strip() != BORG["revision"]:
+        raise ValueError(f"Check out {SOURCE_URL} at {BORG['revision']} in {source}")
+
+
+def check_build(build, expected_sha=None):
+    path = build / "build.json"
+    raw = path.read_bytes()
+    digest = sha256(raw)
+    if expected_sha is not None and digest != expected_sha:
+        raise ValueError(f"{path} changed since pinning. Restore the pinned build or pin a new specimen")
+    receipt = read_object(path, raw)
+    tools = receipt.get("tools_sha256")
+    if (
+        receipt.get("source_commit") != BORG["revision"]
+        or receipt.get("harness_commit") != BORG["revision"]
+        or receipt.get("complete") is not True
+        or receipt.get("instrumented") is not True
+        or receipt.get("recording_schema")
+        or not isinstance(tools, dict)
+        or any(tools.get(name) != digest for name, digest in TOOL_HASHES.items())
+    ):
+        raise ValueError(
+            f"{path} must describe a complete native observer build. "
+            f"Use {HARNESS} prepare --observe at {BORG['revision']}"
+        )
+    return receipt, digest
+
+
+def outside_toolkit(path):
+    if any((parent / CHECKOUT_ENTRY).is_file() for parent in (path, *path.parents)):
+        raise ValueError(f"Choose a path outside the toolkit checkout: {path}")
+
+
+def specimen_path(specimen, descriptor, key):
+    value = descriptor.get(key)
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{specimen} must provide a '{key}' path")
+    return (specimen.parent / value).resolve()
+
+
+def pin(args):
+    source = args.source.resolve()
+    build = args.build.resolve()
+    specimen = args.specimen.resolve()
+    outside_toolkit(specimen)
+    check_source(source, git_environment())
+    _, digest = check_build(build)
+    descriptor = {
+        "schema": SPECIMEN_SCHEMA,
+        "family": "c",
+        "borg": BORG,
+        "engine": ENGINE,
+        "adapter": ADAPTER,
+        "source_checkout": os.path.relpath(source, specimen.parent),
+        "build_dir": os.path.relpath(build, specimen.parent),
+        "build_receipt_sha256": digest,
+    }
+    specimen.parent.mkdir(parents=True, exist_ok=True)
+    with specimen.open("x", encoding="utf-8") as stream:
+        write_json(stream, descriptor)
+    print(specimen)
+    return 0
+
+
+def run(args):
+    specimen = args.specimen.resolve()
+    descriptor = read_object(specimen)
+    if descriptor.get("schema") != SPECIMEN_SCHEMA or descriptor.get("family") != "c":
+        raise ValueError(f"{specimen} must use {SPECIMEN_SCHEMA} for the C family")
+    borg = descriptor.get("borg")
+    if not isinstance(borg, dict) or not isinstance(borg.get("id"), str):
+        raise ValueError(f"{specimen} must identify its Borg in 'borg.id'")
+    if borg["id"] != args.borg:
+        raise ValueError(
+            f"--borg {args.borg} conflicts with specimen Borg {borg['id']!r}. "
+            f"Select --borg {borg['id']} or supply a specimen for {args.borg}"
+        )
+    if borg != BORG or descriptor.get("engine") != ENGINE or descriptor.get("adapter") != ADAPTER:
+        raise ValueError(
+            f"No verified fresh-run adapter for the specimen's revisions and hooks. "
+            f"Use the better-borg-c native observer at {BORG['revision']}"
+        )
+    output = args.output_dir.resolve()
+    outside_toolkit(output)
+    source = specimen_path(specimen, descriptor, "source_checkout")
+    build = specimen_path(specimen, descriptor, "build_dir")
+    for input_dir in (source, build):
+        if output.is_relative_to(input_dir):
+            raise ValueError(f"Choose an output directory outside the specimen inputs: {input_dir}")
+    for path in (
+        output / "attempt-12345678/native/archive",
+        build / "source/lib/gamedata",
+        build / "source/lib/customize",
+    ):
+        # The native -d parser splits on "=" and uses a 512-byte directory buffer.
+        if "=" in str(path) or len(os.fsencode(path)) >= 511:
+            raise ValueError(f"Choose a shorter native path without '=': {path}")
+    env = git_environment()
+    check_source(source, env)
+    expected = descriptor.get("build_receipt_sha256")
+    if not isinstance(expected, str) or len(expected) != 64:
+        raise ValueError(f"{specimen} must pin 'build_receipt_sha256'. Use the pin command")
+    receipt, digest = check_build(build, expected)
+
+    output.mkdir(parents=True, exist_ok=True)
+    attempt = Path(tempfile.mkdtemp(prefix="attempt-", dir=output))
+    native = attempt / "native"
+    scratch = attempt / "scratch"
+    scratch.mkdir()
+    env.update({
+        "HOME": str(scratch),
+        "TMPDIR": str(scratch),
+        "XDG_CACHE_HOME": str(scratch / "cache"),
+        "XDG_CONFIG_HOME": str(scratch / "config"),
+        "XDG_DATA_HOME": str(scratch / "data"),
+        "XDG_STATE_HOME": str(scratch / "state"),
+    })
+    command = [
+        sys.executable, "-I", "-B", str(source / HARNESS), "run",
+        "--build", str(build), "--output", str(native), "--seed", str(args.seed),
+        "--cap", str(args.turn_cap), "--timeout", str(args.timeout),
+        "--stall-timeout", str(args.stall_timeout),
+    ]
+    artifacts = {
+        "harness_log": "harness.log",
+        "native_result": "native/result.json",
+        "terminal_log": "native/terminal.log",
+        "observer_trace": "native/trace.txt",
+    }
+    manifest = {
+        "schema": RUN_SCHEMA,
+        "attempt": attempt.name,
+        "operation": "fresh_run",
+        "tool": {"id": "headless-runner-c", "version": VERSION},
+        "adapter": ADAPTER,
+        "engine": ENGINE,
+        "borg": BORG,
+        "specimen": str(specimen),
+        "build": {
+            "path": str(build),
+            "receipt_sha256": digest,
+            "binary_sha256": receipt.get("binary_sha256"),
+            "source_archive_sha256": receipt.get("source_archive_sha256"),
+            "compiler": receipt.get("compiler"),
+            "platform": receipt.get("platform"),
+        },
+        "seed": args.seed,
+        "stopping_rule": {
+            "unit": "absolute engine ticks",
+            "turn_cap": args.turn_cap,
+            "wall_limit_seconds": args.timeout,
+            "stall_limit_seconds": args.stall_timeout,
+        },
+        "configuration": {
+            "birth": "fixed Human Warrior via native UI",
+            "checkpoint_saves": True,
+            "cheat_death": False,
+            "respawn_winners": False,
+        },
+    }
+    result = {}
+    status = 1
+    try:
+        with (attempt / artifacts["harness_log"]).open("w", encoding="utf-8") as log:
+            status = subprocess.run(
+                command, cwd=source, env=env, stdin=subprocess.DEVNULL,
+                stdout=log, stderr=subprocess.STDOUT,
+            ).returncode
+        native_result = attempt / artifacts["native_result"]
+        if native_result.is_file():
+            result = read_object(native_result)
+    except (OSError, ValueError) as exc:
+        manifest["error"] = str(exc)
+    states = result.get("states") or []
+    final = states[-1] if states else {}
+    manifest["outcome"] = {
+        "status": result.get("outcome", "harness_failure"),
+        "engine_exit_code": result.get("exit_code"),
+        "harness_exit_code": status,
+        "start_tick": states[0].get("turn") if states else None,
+        "final_tick": final.get("turn"),
+        "borg_decisions": final.get("decisions"),
+        "cause": result.get("cause"),
+    }
+    manifest["configuration"]["native_config_sha256"] = result.get("configuration_sha256")
+    manifest["artifacts"] = {
+        name: relative for name, relative in artifacts.items() if (attempt / relative).is_file()
+    }
+    with (attempt / "manifest.json").open("x", encoding="utf-8") as stream:
+        write_json(stream, manifest)
+    outcome = manifest["outcome"]["status"]
+    print(json.dumps({"attempt_dir": str(attempt), "outcome": outcome}))
+    if status or outcome not in ("turn_cap", "death", "completion"):
+        print(f"Run ended with {outcome}. See {attempt / 'harness.log'}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main():
+    if sys.argv[1:2] == ["pin"]:
+        parser = argparse.ArgumentParser(prog="headless-runner-c pin", description="Pin a local observer build.")
+        parser.add_argument("--source", required=True, type=Path, help="pinned better-borg-c Git checkout")
+        parser.add_argument("--build", required=True, type=Path, help="directory containing native build.json")
+        parser.add_argument("--specimen", required=True, type=Path, help="new specimen JSON path")
+        handler = pin
+        args = parser.parse_args(sys.argv[2:])
+    else:
+        parser = argparse.ArgumentParser(description=__doc__, epilog="Use 'headless-runner-c pin --help' to create a specimen.")
+        parser.add_argument("--version", action="version", version=VERSION)
+        parser.add_argument("--borg", required=True, choices=("original-c-borg", "better-borg-c"))
+        parser.add_argument("--specimen", required=True, type=Path)
+        parser.add_argument("--output-dir", required=True, type=Path, help="external root for unique attempts")
+        parser.add_argument("--seed", required=True, type=int, help="unsigned 32-bit game seed")
+        parser.add_argument("--turn-cap", required=True, type=int, help="absolute engine tick limit")
+        parser.add_argument("--timeout", default=120, type=int, help="wall limit in seconds")
+        parser.add_argument("--stall-timeout", default=30, type=int, help="observed progress timeout in seconds")
+        handler = run
+        args = parser.parse_args()
+        if not 0 <= args.seed <= 0xFFFFFFFF:
+            parser.error("--seed must be an unsigned 32-bit integer")
+        if not 2 <= args.turn_cap <= 0x7FFFFFFF:
+            parser.error("--turn-cap must be between 2 and 2147483647 engine ticks")
+        if args.timeout < 1 or args.stall_timeout < 1:
+            parser.error("--timeout and --stall-timeout must be positive")
+    try:
+        return handler(args)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"headless-runner-c: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,21 @@
+# Angband tooling
+
+Install only the tool you use. Engine-bound runners select an implementation
+with `--borg` and a local, pinned build with `--specimen`.
+
+| Component | Status |
+| --- | --- |
+| [headless-runner-c](components/headless-runner-c/README.md) | Seeded fresh runs with one pinned better-borg-c build |
+| headless-runner-rust | Planned for borg-rs and borg-reborn-rs |
+| headless-runner-neo | Planned for the original Neo Borg and Mandos |
+
+The [compatibility table](docs/compatibility.md) tracks evidence by operation,
+implementation, engine and Borg revisions, and required hooks or input format.
+The [backlog](docs/backlog.md) links to the source inventory and qualification
+criteria.
+
+The C runner installs as a single Python executable. The pinned native harness
+and game build remain under their upstream project's release and license terms.
+Keeping the adapters independently installable lets the tools share format
+readers and compatibility documentation. A tool with a stable independent
+consumer base and release process can retain its existing upstream distribution.
