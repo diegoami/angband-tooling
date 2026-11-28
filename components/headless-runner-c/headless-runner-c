@@ -24,7 +24,7 @@ ENGINE = {
     "revision": BORG["revision"],
     "upstream_revision": "574b618c3bfec595f3503a58f8e488b1c4ae3a46",
 }
-SOURCE_URL = "https://github.com/diegoami/better-borg-c"
+SOURCE_URL = "https://github.com/diegoami/patched-borg-c"
 HARNESS = "tools/measure-native.py"
 TOOL_HASHES = {
     "measure-native.py": "e2dc894b852410fb457f941a849b0894353b15935104b0a439749bcaef82ccad",

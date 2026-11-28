@@ -19,7 +19,7 @@ export PATH="$work/bin:$PATH"
 
 revision=cc4c3e43aa0a863ad2fc4adab8f930277d181900
 git -C "$work/better-borg-c" init -q
-git -C "$work/better-borg-c" fetch --depth=1 https://github.com/diegoami/better-borg-c.git "$revision"
+git -C "$work/better-borg-c" fetch --depth=1 https://github.com/diegoami/patched-borg-c.git "$revision"
 git -C "$work/better-borg-c" checkout --detach FETCH_HEAD
 
 headless-runner-c prepare --source "$work/better-borg-c" \
@@ -117,14 +117,14 @@ access by the runner, native engine and snapshot children.
 
 ## Provenance and scope
 
-The runner uses the unmodified [native measurement harness](https://github.com/diegoami/better-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/tools/measure-native.py)
-and its [observer](https://github.com/diegoami/better-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/tools/native-observer.c)
-at the inventory pin. The upstream [named-play launcher](https://github.com/diegoami/better-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/run-borg-headless.py)
+The runner uses the unmodified [native measurement harness](https://github.com/diegoami/patched-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/tools/measure-native.py)
+and its [observer](https://github.com/diegoami/patched-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/tools/native-observer.c)
+at the inventory pin. The upstream [named-play launcher](https://github.com/diegoami/patched-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/run-borg-headless.py)
 uses the same measurement harness for a separate operation. The toolkit
 references the source checkout and local native build. Upstream code and game
 data retain their original credits and license terms for
 [vanilla Angband](https://github.com/angband/angband/blob/c14fa18b0c94c29904ce834f243a5d2af1152935/docs/copying.rst)
-and [better-borg-c](https://github.com/diegoami/better-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/docs/copying.rst),
+and [better-borg-c](https://github.com/diegoami/patched-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/docs/copying.rst),
 including the Angband/GPLv2 licensing and asset exceptions.
 
 The verified operation is a fresh run. Resume, recording, offline viewing,
