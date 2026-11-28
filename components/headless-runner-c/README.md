@@ -1,12 +1,13 @@
 # headless-runner-c
 
-Run a fresh, seeded game with the native better-borg-c test frontend and
-measurement observer. The runner is a single executable with Python 3.12 and
-Git runtime dependencies. Preparing a specimen also requires a Linux C
+Run a fresh, seeded game with the original C Borg from vanilla Angband or
+select better-borg-c explicitly. Both use Angband's test frontend and the
+better-borg-c measurement observer. The runner is a single executable with
+Python 3.12 and Git runtime dependencies. Preparing a specimen also requires a Linux C
 toolchain, CMake, Make and X11 development headers (for example `libx11-dev`
 on Debian). The test frontend runs without a display server.
 
-## Install and prepare a specimen
+## Install and prepare vanilla Angband
 
 With `toolkit` set to the absolute path to your angband-tooling checkout:
 
@@ -20,6 +21,40 @@ revision=cc4c3e43aa0a863ad2fc4adab8f930277d181900
 git -C "$work/better-borg-c" init -q
 git -C "$work/better-borg-c" fetch --depth=1 https://github.com/diegoami/better-borg-c.git "$revision"
 git -C "$work/better-borg-c" checkout --detach FETCH_HEAD
+
+headless-runner-c prepare --source "$work/better-borg-c" \
+  --build "$work/vanilla-build" --specimen "$work/vanilla.json"
+```
+
+`prepare` resolves the current [Angband upstream HEAD](https://github.com/angband/angband)
+and fetches that commit into the external harness checkout. It builds the
+official source with the pinned measurement hooks and writes a specimen with
+the exact engine and Borg commit and build receipt hash. Passing `--revision`
+with an official commit reproduces a source pin. The verified upstream HEAD
+was `c14fa18b0c94c29904ce834f243a5d2af1152935`. Each run uses the local specimen
+and can run offline. A new upstream revision needs its own compatibility evidence.
+
+```sh
+cd "$work/unrelated"
+headless-runner-c --specimen "$work/vanilla.json" \
+  --seed 42 --turn-cap 1000 --timeout 120 --stall-timeout 30 \
+  --output-dir "$work/results"
+```
+
+The default selector is `original-c-borg`. The verified command exits 0
+and prints the attempt directory and `turn_cap`.
+
+```sh
+headless-runner-c --borg better-borg-c --specimen "$work/vanilla.json" \
+  --seed 42 --turn-cap 1000 --timeout 120 --stall-timeout 30 \
+  --output-dir "$work/vanilla-mismatch"
+```
+
+This selector conflict exits 2 before launch or output creation.
+
+## Select better-borg-c
+
+```sh
 python3 -I -B "$work/better-borg-c/tools/measure-native.py" prepare \
   --ref "$revision" --observe --output "$work/observer-build"
 headless-runner-c pin --source "$work/better-borg-c" --build "$work/observer-build" \
@@ -33,8 +68,6 @@ relative to the JSON file. The specimen pins the native build receipt. The
 native harness checks the executable and game data against that receipt before
 launch. Builds may differ across compilers and build locations.
 
-## Run from another directory
-
 ```sh
 cd "$work/unrelated"
 headless-runner-c --borg better-borg-c --specimen "$work/better-borg-c.json" \
@@ -47,8 +80,8 @@ headless-runner-c --borg original-c-borg --specimen "$work/better-borg-c.json" \
 ```
 
 The first command exits 0 and prints the attempt directory and `turn_cap`.
-The second exits 2, identifies both selectors, and suggests a matching
-selector or specimen. It leaves the mismatch output path untouched.
+The second exits 2 before launch, identifies both selectors, and suggests
+a matching selector or specimen. It leaves the mismatch output path untouched.
 
 The cap is an absolute engine tick, starting from tick 1 in the verified game.
 An ordinary move uses about ten engine ticks at normal speed. The native run
@@ -89,9 +122,10 @@ and its [observer](https://github.com/diegoami/better-borg-c/blob/cc4c3e43aa0a86
 at the inventory pin. The upstream [named-play launcher](https://github.com/diegoami/better-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/run-borg-headless.py)
 uses the same measurement harness for a separate operation. The toolkit
 references the source checkout and local native build. Upstream code and game
-data retain their [original credits and license terms](https://github.com/diegoami/better-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/docs/copying.rst),
+data retain their original credits and license terms for
+[vanilla Angband](https://github.com/angband/angband/blob/c14fa18b0c94c29904ce834f243a5d2af1152935/docs/copying.rst)
+and [better-borg-c](https://github.com/diegoami/better-borg-c/blob/cc4c3e43aa0a863ad2fc4adab8f930277d181900/docs/copying.rst),
 including the Angband/GPLv2 licensing and asset exceptions.
 
 The verified operation is a fresh run. Resume, recording, offline viewing,
 verified replay and human takeover need their own adapters or evidence.
-The original C Borg remains a qualification target.

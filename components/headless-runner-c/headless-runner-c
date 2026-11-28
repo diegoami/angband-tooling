@@ -6,12 +6,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
+ORIGINAL_BORG = "original-c-borg"
+UPSTREAM = "https://github.com/angband/angband"
 BORG = {
     "id": "better-borg-c",
     "revision": "cc4c3e43aa0a863ad2fc4adab8f930277d181900",
@@ -87,7 +90,7 @@ def check_source(source, env):
         raise ValueError(f"Check out {SOURCE_URL} at {BORG['revision']} in {source}")
 
 
-def check_build(build, expected_sha=None):
+def check_build(build, revision, expected_sha=None):
     path = build / "build.json"
     raw = path.read_bytes()
     digest = sha256(raw)
@@ -96,7 +99,7 @@ def check_build(build, expected_sha=None):
     receipt = read_object(path, raw)
     tools = receipt.get("tools_sha256")
     if (
-        receipt.get("source_commit") != BORG["revision"]
+        receipt.get("source_commit") != revision
         or receipt.get("harness_commit") != BORG["revision"]
         or receipt.get("complete") is not True
         or receipt.get("instrumented") is not True
@@ -105,8 +108,8 @@ def check_build(build, expected_sha=None):
         or any(tools.get(name) != digest for name, digest in TOOL_HASHES.items())
     ):
         raise ValueError(
-            f"{path} must describe a complete native observer build. "
-            f"Use {HARNESS} prepare --observe at {BORG['revision']}"
+            f"{path} must describe a complete native observer build of {revision} "
+            f"prepared with the harness at {ADAPTER['revision']}"
         )
     return receipt, digest
 
@@ -123,18 +126,13 @@ def specimen_path(specimen, descriptor, key):
     return (specimen.parent / value).resolve()
 
 
-def pin(args):
-    source = args.source.resolve()
-    build = args.build.resolve()
-    specimen = args.specimen.resolve()
-    outside_toolkit(specimen)
-    check_source(source, git_environment())
-    _, digest = check_build(build)
+def write_specimen(specimen, source, build, borg, engine):
+    _, digest = check_build(build, engine["revision"])
     descriptor = {
         "schema": SPECIMEN_SCHEMA,
         "family": "c",
-        "borg": BORG,
-        "engine": ENGINE,
+        "borg": borg,
+        "engine": engine,
         "adapter": ADAPTER,
         "source_checkout": os.path.relpath(source, specimen.parent),
         "build_dir": os.path.relpath(build, specimen.parent),
@@ -145,6 +143,55 @@ def pin(args):
         write_json(stream, descriptor)
     print(specimen)
     return 0
+
+
+def prepare(args):
+    source = args.source.resolve()
+    build = args.build.resolve()
+    specimen = args.specimen.resolve()
+    outside_toolkit(source)
+    outside_toolkit(build)
+    outside_toolkit(specimen)
+    if build.is_relative_to(source):
+        raise ValueError(f"Choose a build directory outside the harness checkout: {source}")
+    if build.exists() or specimen.exists():
+        raise ValueError("Choose new paths for --build and --specimen")
+    check_source(source, git_environment())
+
+    # Keep compiler and proxy settings while isolating Git from caller-selected
+    # repositories and work trees.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    revision = args.revision
+    if revision is None:
+        head = subprocess.check_output(
+            ["git", "ls-remote", "--exit-code", UPSTREAM + ".git", "HEAD"],
+            cwd=source, env=env, text=True,
+        )
+        revision = head.split()[0]
+    if not re.fullmatch(r"[0-9a-f]{40}", revision) or revision == BORG["revision"]:
+        raise ValueError("Use a full commit SHA from upstream angband/angband for --revision")
+    subprocess.run(
+        ["git", "fetch", "--no-tags", "--no-write-fetch-head", "--depth=1", UPSTREAM + ".git", revision],
+        cwd=source, env=env, check=True,
+    )
+    subprocess.run(
+        [sys.executable, "-I", "-B", str(source / HARNESS), "prepare",
+         "--ref", revision, "--observe", "--output", str(build)],
+        cwd=source, env=env, check=True,
+    )
+    borg = {"id": ORIGINAL_BORG, "revision": revision}
+    engine = {"id": "angband", "revision": revision, "upstream_revision": revision}
+    return write_specimen(specimen, source, build, borg, engine)
+
+
+def pin(args):
+    source = args.source.resolve()
+    build = args.build.resolve()
+    specimen = args.specimen.resolve()
+    outside_toolkit(specimen)
+    check_source(source, git_environment())
+    return write_specimen(specimen, source, build, BORG, ENGINE)
 
 
 def run(args):
@@ -160,10 +207,22 @@ def run(args):
             f"--borg {args.borg} conflicts with specimen Borg {borg['id']!r}. "
             f"Select --borg {borg['id']} or supply a specimen for {args.borg}"
         )
-    if borg != BORG or descriptor.get("engine") != ENGINE or descriptor.get("adapter") != ADAPTER:
+    engine = descriptor.get("engine")
+    revision = borg.get("revision")
+    if args.borg == ORIGINAL_BORG:
+        expected_engine = {"id": "angband", "revision": revision, "upstream_revision": revision}
+        if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision) or revision == BORG["revision"]:
+            raise ValueError(f"{specimen} must pin a vanilla Angband revision. Use the prepare command")
+        source_url = UPSTREAM
+    else:
+        expected_engine = ENGINE
+        if borg != BORG:
+            raise ValueError(f"{specimen} must pin the better-borg-c revision {BORG['revision']}")
+        source_url = SOURCE_URL
+    if engine != expected_engine or descriptor.get("adapter") != ADAPTER:
         raise ValueError(
-            f"No verified fresh-run adapter for the specimen's revisions and hooks. "
-            f"Use the better-borg-c native observer at {BORG['revision']}"
+            f"{specimen} must describe the matching Angband engine and observer "
+            f"from the native harness at {ADAPTER['revision']}"
         )
     output = args.output_dir.resolve()
     outside_toolkit(output)
@@ -185,7 +244,7 @@ def run(args):
     expected = descriptor.get("build_receipt_sha256")
     if not isinstance(expected, str) or len(expected) != 64:
         raise ValueError(f"{specimen} must pin 'build_receipt_sha256'. Use the pin command")
-    receipt, digest = check_build(build, expected)
+    receipt, digest = check_build(build, revision, expected)
 
     output.mkdir(parents=True, exist_ok=True)
     attempt = Path(tempfile.mkdtemp(prefix="attempt-", dir=output))
@@ -218,11 +277,12 @@ def run(args):
         "operation": "fresh_run",
         "tool": {"id": "headless-runner-c", "version": VERSION},
         "adapter": ADAPTER,
-        "engine": ENGINE,
-        "borg": BORG,
+        "engine": engine,
+        "borg": borg,
         "specimen": str(specimen),
         "build": {
             "path": str(build),
+            "source": source_url,
             "receipt_sha256": digest,
             "binary_sha256": receipt.get("binary_sha256"),
             "source_archive_sha256": receipt.get("source_archive_sha256"),
@@ -282,17 +342,26 @@ def run(args):
 
 
 def main():
-    if sys.argv[1:2] == ["pin"]:
-        parser = argparse.ArgumentParser(prog="headless-runner-c pin", description="Pin a local observer build.")
+    if sys.argv[1:2] in (["prepare"], ["pin"]):
+        action = sys.argv[1]
+        parser = argparse.ArgumentParser(prog=f"headless-runner-c {action}")
         parser.add_argument("--source", required=True, type=Path, help="pinned better-borg-c Git checkout")
-        parser.add_argument("--build", required=True, type=Path, help="directory containing native build.json")
+        parser.add_argument("--build", required=True, type=Path, help="external observer build directory")
         parser.add_argument("--specimen", required=True, type=Path, help="new specimen JSON path")
-        handler = pin
+        handler = prepare if action == "prepare" else pin
+        if action == "prepare":
+            parser.add_argument("--revision", help="upstream Angband commit (default: current upstream HEAD)")
         args = parser.parse_args(sys.argv[2:])
     else:
-        parser = argparse.ArgumentParser(description=__doc__, epilog="Use 'headless-runner-c pin --help' to create a specimen.")
+        parser = argparse.ArgumentParser(
+            description=__doc__,
+            epilog="Use 'prepare' for vanilla Angband or 'pin' for an existing better-borg-c build.",
+        )
         parser.add_argument("--version", action="version", version=VERSION)
-        parser.add_argument("--borg", required=True, choices=("original-c-borg", "better-borg-c"))
+        parser.add_argument(
+            "--borg", default=ORIGINAL_BORG, choices=(ORIGINAL_BORG, BORG["id"]),
+            help="Borg implementation (default: %(default)s)",
+        )
         parser.add_argument("--specimen", required=True, type=Path)
         parser.add_argument("--output-dir", required=True, type=Path, help="external root for unique attempts")
         parser.add_argument("--seed", required=True, type=int, help="unsigned 32-bit game seed")
@@ -309,7 +378,7 @@ def main():
             parser.error("--timeout and --stall-timeout must be positive")
     try:
         return handler(args)
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"headless-runner-c: {exc}", file=sys.stderr)
         return 2
 
