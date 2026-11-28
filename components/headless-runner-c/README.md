@@ -49,13 +49,22 @@ headless-runner-c --borg patched-borg-c --specimen "$work/patched-borg-c.json" \
   --output-dir "$work/patched-results"
 ```
 
-Both examples exit 0 and print the attempt directory and `turn_cap`. Omit
+Both examples exit 0 and print the attempt directory and an `outcome` of
+`turn_cap`. The limits and observed ticks are in the run manifest. Omit
 `--revision` on `prepare` to resolve the selected repository's current HEAD.
 Use `prepare --source /absolute/path/to/game-checkout` to build from a local Git
 repository with fetching disabled. When both flags are supplied, the specified
 commit must already exist in that repository. Each example requires source
 from its own selected game repository only. A new revision needs its own
 compatibility evidence.
+
+The build receipt's `source_provenance` records the local checkout path for
+`--source` and the fetch URL for a remote build. The run manifest carries it
+under `build.source_provenance`. The runner rejects a crossed
+selector at either example pin. For other local commits, you supply the source
+identity through the selected Borg and the manifest records the checkout and
+revision as supplied. Earlier receipts with no recorded source location report
+it as unavailable.
 
 An existing native observer build at the patched pin can be packaged with
 `headless-runner-c pin --build "$work/existing-build" --specimen "$work/existing.json"`.
@@ -89,6 +98,7 @@ engine tick, starting from tick 1 in the verified games. The run ends at the
 tick cap, a natural end, a wall limit or an observed turn stall. Wall limits,
 stalls and engine failures return a nonzero status. Fresh birth uses the
 harness's fixed Human Warrior input and the native system clock.
+The recorded character comes from the observer trace.
 
 For a read-only check, use a disposable toolkit clone with
 `chmod -R a-w "$toolkit"`. From `"$work/unrelated"`, invoke the executable

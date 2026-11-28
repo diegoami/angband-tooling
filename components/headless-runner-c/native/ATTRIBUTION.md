@@ -9,6 +9,10 @@ Git revision, load its observer sources from this component and record harness
 provenance without an upstream Git checkout at runtime. The source project's
 in-place observer refresh command was omitted.
 
+The build and native result record `harness.source_revision` for the upstream
+origin and `harness.sha256` for the bundled Python driver used. The
+`harness_commit` field retains the upstream revision for existing readers.
+
 The licenses are documented in the original [copying notice](COPYING.rst) and
 the [GPL version 2 text](GPL-2.0.txt). Each selected game's source and data
 remain under its own license. The toolkit's C runner maintainers own adapter

@@ -8,8 +8,8 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | --- | --- | --- | --- | --- |
 | Fresh run | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | Native test frontend and bundled observer, specimen v1 | Verified with the [default selector](../components/headless-runner-c/README.md#example-1--vanilla-angband). Seed 42, tick 1 to 1,000, 131 Borg decisions and exit 0. |
 | Fresh run | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Native test frontend and bundled observer, specimen v1 | Verified for the [seeded run](../components/headless-runner-c/README.md#example-2--patched-borg-c). Seed 42, tick 1 to 1,000, 131 Borg decisions and exit 0. |
-| Fresh run | Original C Borg selector | Angband / patched-borg-c specimen above | Same observer build | Unsupported combination. Selector conflict exits 2 before engine launch or output creation. |
-| Fresh run | patched-borg-c selector | Upstream Angband / original C Borg specimen above | Same observer hooks | Unsupported combination. Selector conflict exits 2 before engine launch or output creation. |
+| Fresh run | Original C Borg selector | Angband / patched-borg-c specimen above | Specimen declares patched-borg-c | Unsupported combination. Selector conflict exits 2 before engine launch or output creation. |
+| Fresh run | patched-borg-c selector | Upstream Angband / original C Borg specimen above | Specimen declares original C Borg | Unsupported combination. Selector conflict exits 2 before engine launch or output creation. |
 | Fresh run | Either C Borg at other revisions | Corresponding Angband revision | Native frontend or observer to qualify | Untested |
 | Fresh run | borg-rs and borg-reborn-rs, pins pending | Pins pending | Respective Rust and native Angband harnesses | Untested |
 | Fresh run | Original Neo Borg and Mandos, pins pending | Pins pending | Matching Neo headless host and API | Untested |
@@ -22,8 +22,11 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 Verified on Linux x86-64 with Debian GCC 14.2.0. Both examples were built
 with repository fetching disabled, each with only its own source checkout.
 Each rebuilt executable receives its own hash in the external manifest.
+The independent review reproduced both fresh runs and selector rejections
+on Ubuntu x86-64 with GCC 15.2.0 at the original milestone commit.
+[Independent review](https://github.com/diegoami/angband-tooling/pull/9#pullrequestreview-6100147162)
 
 | Tested observer build | Executable SHA-256 |
 | --- | --- |
-| Original C Borg | `f6e46dbad41dd73786684686612097f64d083e58ce8974316b0a811de31ee4f8` |
-| patched-borg-c | `ac66e6017165332c45c31ca4179c2386d5c49b56d7c3324e8da21d51f34006f5` |
+| Original C Borg | `33292bedfe28c55f4b5e8da2032482501ed2bb0c1b173f050b958a4782331592` |
+| patched-borg-c | `9fa82cba8a8fb65df8ef7046fffcb59786352a904cabae0ecf884124b2cd5bea` |

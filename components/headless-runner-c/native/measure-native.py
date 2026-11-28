@@ -15,6 +15,8 @@ ADAPTER_DIR = Path(__file__).resolve().parent
 ORIGINAL_HARNESS_REVISION = 'cc4c3e43aa0a863ad2fc4adab8f930277d181900'
 OBSERVER_FILES = ('native-observer.c', 'native-observer.h')
 LOADED_RUNNER_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+HARNESS_PROVENANCE = {'source_revision': ORIGINAL_HARNESS_REVISION,
+                      'sha256': LOADED_RUNNER_SHA256}
 
 
 def sha(path):
@@ -64,8 +66,12 @@ def prepare(args):
     subprocess.run(['git', 'archive', '--format=tar', '-o', str(archive), commit], cwd=args.source, check=True)
     with tarfile.open(archive) as tar:
         tar.extractall(source, filter='data')
+    source_provenance = ({'kind': 'git_remote', 'url': args.source_url} if args.source_url
+                         else {'kind': 'local_checkout', 'path': str(args.source.resolve())})
     manifest = {'source_commit': commit, 'source_archive_sha256': sha(archive),
+                'source_provenance': source_provenance,
                 'harness_commit': ORIGINAL_HARNESS_REVISION,
+                'harness': HARNESS_PROVENANCE,
                 'instrumented': args.observe, 'commands': [], 'complete': False,
                 'compiler': subprocess.check_output(['cc', '--version'], text=True).splitlines()[0],
                 'platform': subprocess.check_output(['uname', '-sm'], text=True).strip(),
@@ -247,6 +253,7 @@ def run(args):
     if args.no_saves:
         env['BORG_MEASURE_NO_SAVES'] = '1'
     result = {'runner_sha256': LOADED_RUNNER_SHA256, 'harness_commit': ORIGINAL_HARNESS_REVISION,
+              'harness': HARNESS_PROVENANCE,
               'harness_dirty': None,
               'input_sha256': sha(out / 'input.txt'),
               'starting_save_sha256': sha(args.load) if args.load else None,
@@ -256,7 +263,7 @@ def run(args):
                                    'start': calendar_snapshot()},
               'command': command, 'cwd': str(build / 'source'),
               'environment': {k: env[k] for k in ('BORG_MEASURE_SEED', 'BORG_MEASURE_CAP', 'BORG_MEASURE_DIR', 'LC_ALL', 'LANG', 'BORG_MEASURE_NO_SAVES', 'BORG_MEASURE_LOAD') if k in env},
-              'build': manifest, 'frontend': 'test', 'run_kind':'headless-observer', 'character': 'Human Warrior; default point buy; normal UI birth',
+              'build': manifest, 'frontend': 'test', 'run_kind':'headless-observer', 'character': 'unknown',
               'configuration_sha256': sha(out / 'user/borg.txt'), 'outcome': 'harness_failure'}
     if play_turns:
         result.update(turn_cap=None, requested_additional_turns=play_turns,
@@ -276,15 +283,13 @@ def run(args):
         states = parse_states(trace)
         result['states'] = states
         result['outcome'] = classify(p.returncode, states, interrupted)
-        result['cause'] = next((line[6:] for line in trace.splitlines() if line.startswith('CAUSE ')), None)
+        lines = trace.splitlines()
+        result['cause'] = next((line[6:] for line in lines if line.startswith('CAUSE ')), None)
+        result['character'] = next((line[10:] for line in lines if line.startswith('CHARACTER ')), 'unknown')
         if getattr(args, 'random_birth', False) and not args.load:
             result['birth_policy'] = 'native random race and class; default point buy; game-seed reproducible'
-            result['character'] = next((s[10:] for s in trace.splitlines() if s.startswith('CHARACTER ')), 'unknown')
-        if args.load:
-            result['character'] = next((s[10:] for s in trace.splitlines() if s.startswith('CHARACTER ')), 'unknown')
         if play_turns:
             result['requested_additional_turns'] = play_turns
-            result['character'] = next((s[10:] for s in trace.splitlines() if s.startswith('CHARACTER ')), 'unknown')
             result['input_sha256'] = sha(out / 'input.txt')
             if states:
                 result['actual_additional_turns'] = states[-1]['turn'] - states[0]['turn']
@@ -317,6 +322,7 @@ def main():
     sub = p.add_subparsers(dest='action', required=True)
     prep = sub.add_parser('prepare')
     prep.add_argument('--source', type=Path, required=True)
+    prep.add_argument('--source-url', help='Git URL from which the caller fetched the source')
     prep.add_argument('--ref', required=True)
     prep.add_argument('--output', type=Path, required=True)
     prep.add_argument('--observe', action='store_true')
@@ -345,7 +351,7 @@ def main():
         args.output.mkdir(parents=True, exist_ok=True)
         write(args.output / 'result.json', {'outcome': 'harness_failure', 'phase': 'preflight',
               'seed': args.seed, 'turn_cap': args.cap, 'error': str(exc),
-              'runner_sha256': LOADED_RUNNER_SHA256})
+              'runner_sha256': LOADED_RUNNER_SHA256, 'harness': HARNESS_PROVENANCE})
         print(str(exc), flush=True)
         return 1
 
