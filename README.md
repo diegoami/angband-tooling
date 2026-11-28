@@ -5,7 +5,7 @@ with `--borg` and a local, pinned build with `--specimen`.
 
 | Component | Status |
 | --- | --- |
-| [headless-runner-c](components/headless-runner-c/README.md) | Seeded fresh runs with vanilla Angband by default and an explicit better-borg-c option |
+| [headless-runner-c](components/headless-runner-c/README.md) | Seeded fresh runs with vanilla Angband by default and an explicit patched-borg-c option |
 | headless-runner-rust | Planned for borg-rs and borg-reborn-rs |
 | headless-runner-neo | Planned for the original Neo Borg and Mandos |
 
@@ -14,8 +14,9 @@ implementation, engine and Borg revisions, and required hooks or input format.
 The [backlog](docs/backlog.md) links to the source inventory and qualification
 criteria.
 
-The C runner installs as a single Python executable. The pinned native harness
-and game build remain under their upstream project's release and license terms.
+The C runner ships with its native measurement adapter. Fetch or supply only
+the game source selected for a build. The adapter retains its source attribution
+and license terms.
 Keeping the adapters independently installable lets the tools share format
 readers and compatibility documentation. A tool with a stable independent
 consumer base and release process can retain its existing upstream distribution.
