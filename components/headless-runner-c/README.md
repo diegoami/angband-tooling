@@ -6,19 +6,31 @@ shipped with this component.
 
 ## Install
 
-Set `toolkit` to the absolute path to your angband-tooling checkout. Copy this
-component to any directory and put it on `PATH`. Running needs Python 3.12 and
-the native binary's runtime libraries. Preparing a build on Linux also needs
-Git, a C toolchain, CMake, Make and X11 development headers (for example
-`libx11-dev` on Debian). The test frontend runs without a display server.
+The component needs no build or package install: it is one Python script plus
+the native adapter and observer it ships with. Copy it anywhere you like and put
+it on `PATH`; the commands below work from the root of your angband-tooling
+checkout.
 
 ```sh
+toolkit=$(pwd)          # the angband-tooling checkout you are in
 work=$(mktemp -d /tmp/angband-runner.XXXXXXXX)
 mkdir -p "$work/bin" "$work/unrelated"
 cp -a "$toolkit/components/headless-runner-c/." "$work/bin/"
 export PATH="$work/bin:$PATH"
 cd "$work/unrelated"
 ```
+
+`$toolkit` is the checkout the component was copied from, and the source for the
+read-only clone at the end of this README. `$work` is a throwaway directory for
+the whole walkthrough: it holds the copy that goes on `PATH` in `$work/bin`,
+plus every build, specimen and results path used below. Nothing is written back
+into the checkout, so delete `$work` when you are done. If you start somewhere
+else, set `toolkit` to the absolute path of the checkout instead of `$(pwd)`.
+
+Running needs Python 3.12 and the native binary's runtime libraries. Preparing a
+build on Linux also needs Git, a C toolchain, CMake, Make and X11 development
+headers (for example `libx11-dev` on Debian). The test frontend runs without a
+display server.
 
 ## Example 1 · vanilla Angband
 
@@ -100,12 +112,21 @@ stalls and engine failures return a nonzero status. Fresh birth uses the
 harness's fixed Human Warrior input and the native system clock.
 The recorded character comes from the observer trace.
 
-For a read-only check, use a disposable toolkit clone with
-`chmod -R a-w "$toolkit"`. From `"$work/unrelated"`, invoke the executable
-directly at `"$toolkit/components/headless-runner-c/headless-runner-c"` with the
-same input and an external results path. Use
+For a read-only check, clone the toolkit into `$work/toolkit-ro` and make that
+clone read-only, leaving your own checkout writable:
+
+```sh
+rokit="$work/toolkit-ro"
+git clone -q "$toolkit" "$rokit"
+chmod -R a-w "$rokit"
+```
+
+From `"$work/unrelated"`, invoke the executable directly at
+`"$rokit/components/headless-runner-c/headless-runner-c"` with the same input
+and an external results path. Use
 `strace -f -e trace=%file -s 4096 -o "$work/files.strace"` to inspect writes
-from the runner, native engine and snapshot children.
+from the runner, native engine and snapshot children. The clone is disposable
+with `$work`; run `chmod -R u+w "$rokit"` before you remove it.
 
 The shipped observer and measurement harness are attributed in
 [native/ATTRIBUTION.md](native/ATTRIBUTION.md). The verified operation is a
