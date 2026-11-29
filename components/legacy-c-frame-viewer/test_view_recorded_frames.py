@@ -60,6 +60,7 @@ class FrameViewerTests(unittest.TestCase):
 
     def tearDown(self):
         self.assertEqual(self.snapshot(), self.before)
+        self.assertEqual(list(self.unrelated.iterdir()), [])
         self.assertEqual(list(self.scratch.iterdir()), [])
 
     def dump(self, fixture, encoding, turn):

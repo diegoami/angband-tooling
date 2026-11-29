@@ -41,8 +41,9 @@ is rejected with exit 1 and the diagnostic
 
 ### Reproduce offline
 
-Run this setup from the toolkit checkout root. It creates an external
-scratch directory and a disposable read-only toolkit clone.
+Run this setup from the toolkit checkout root at the commit you want to
+check. It creates an external scratch directory and a disposable read-only
+clone of the committed files.
 
 ```sh
 toolkit=$(pwd)
@@ -74,9 +75,10 @@ done
 ```
 
 The last command is the expected exit-1 control. Run the automated checks
-with `python3 -B "$component/test_view_recorded_frames.py"`. The viewer
-uses an ephemeral index in the system temporary directory, which the
-example sets with `TMPDIR`. To remove the disposable copy, restore its
+with `python3 -B "$component/test_view_recorded_frames.py"`. The suite
+copies the viewer and fixtures from the checkout containing the test script.
+The viewer uses an ephemeral index in the system temporary directory,
+which the example sets with `TMPDIR`. To remove the disposable copy, restore its
 owner write permission with `chmod -R u+w "$work/toolkit" "$work/recordings"`.
 
 This qualification covers exact and between-turn text dumps of the

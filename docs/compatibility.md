@@ -21,8 +21,9 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | Verified replay | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched executable, data, configuration and streams | Untested |
 | Human takeover | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched build, checkpoint/save and interactive frontend | Untested |
 
-Verified on Linux x86-64 with Debian GCC 14.2.0. Both examples were built
-with repository fetching disabled, each with only its own source checkout.
+The two C fresh-run examples above were verified on Linux x86-64 with
+Debian GCC 14.2.0. Each was built with repository fetching disabled and
+only its own source checkout.
 Each rebuilt executable receives its own hash in the external manifest.
 The independent review reproduced both fresh runs and selector rejections
 on Ubuntu x86-64 with GCC 15.2.0 at the original milestone commit.
