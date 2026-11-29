@@ -20,8 +20,8 @@ export PATH="$work/bin:$PATH"
 cd "$work/unrelated"
 ```
 
-`$toolkit` is the checkout the component was copied from; the read-only check
-at the end of this README uses it as well. `$work` is a throwaway directory for
+`$toolkit` is the checkout the component was copied from, and the source for the
+read-only clone at the end of this README. `$work` is a throwaway directory for
 the whole walkthrough: it holds the copy that goes on `PATH` in `$work/bin`,
 plus every build, specimen and results path used below. Nothing is written back
 into the checkout, so delete `$work` when you are done. If you start somewhere
@@ -102,12 +102,21 @@ tick cap, a natural end, a wall limit or an observed turn stall. Wall limits,
 stalls and engine failures return a nonzero status. Fresh birth uses the
 harness's fixed Human Warrior input and the native system clock.
 
-For a read-only check, use a disposable toolkit clone with
-`chmod -R a-w "$toolkit"`. From `"$work/unrelated"`, invoke the executable
-directly at `"$toolkit/components/headless-runner-c/headless-runner-c"` with the
-same input and an external results path. Use
+For a read-only check, clone the toolkit into `$work/toolkit-ro` and make that
+clone read-only, leaving your own checkout writable:
+
+```sh
+rokit="$work/toolkit-ro"
+git clone -q "$toolkit" "$rokit"
+chmod -R a-w "$rokit"
+```
+
+From `"$work/unrelated"`, invoke the executable directly at
+`"$rokit/components/headless-runner-c/headless-runner-c"` with the same input
+and an external results path. Use
 `strace -f -e trace=%file -s 4096 -o "$work/files.strace"` to inspect writes
-from the runner, native engine and snapshot children.
+from the runner, native engine and snapshot children. The clone is disposable
+with `$work`; run `chmod -R u+w "$rokit"` before you remove it.
 
 The shipped observer and measurement harness are attributed in
 [native/ATTRIBUTION.md](native/ATTRIBUTION.md). The verified operation is a
