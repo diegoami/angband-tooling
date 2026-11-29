@@ -11,7 +11,9 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | Fresh run | Original C Borg selector | Angband / patched-borg-c specimen above | Specimen declares patched-borg-c | Unsupported combination. Selector conflict exits 2 before engine launch or output creation. |
 | Fresh run | patched-borg-c selector | Upstream Angband / original C Borg specimen above | Specimen declares original C Borg | Unsupported combination. Selector conflict exits 2 before engine launch or output creation. |
 | Fresh run | Either C Borg at other revisions | Corresponding Angband revision | Native frontend or observer to qualify | Untested |
-| Fresh run | borg-rs and borg-reborn-rs, pins pending | Pins pending | Respective Rust and native Angband harnesses | Untested |
+| Fresh run | borg-rs `d75e17a5ae743114c9b745934d36721800216f45` | Angband in borg-rs `5e6cd07565d145d8d5044d4c31536318ba38f785`, tree `3ea7a65540064ba31fca43b12aee1b0d070b8f7f` | Native `borgh` frontend, Rust measurement overlay, `-exact-turns`, specimen v1 | Verified on the Rust executable below. Seed 42, tick 1 to 1,000, 131 Borg decisions, 261 keys and exit 0. Prepared offline and run from an unrelated directory with a read-only toolkit. [Reproduction](../components/headless-runner-rust/README.md) |
+| Fresh run | borg-reborn-rs selector | Angband / borg-rs specimen above | Specimen declares borg-rs | Unsupported combination. Selector conflict exits 2 before launch or output creation. |
+| Fresh run | borg-reborn-rs, pin pending | Pin pending | Its own Rust and native Angband harness | Untested |
 | Fresh run | Original Neo Borg and Mandos, pins pending | Pins pending | Matching Neo headless host and API | Untested |
 | Offline death report | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | C runner 0.3.1 run v1 manifest and optional native observer result | Verified for an observed natural death, a missing cause, and non-death controls. Read-only inputs and external Markdown output. [Reproduction and fixture provenance](../components/death-report/README.md#verify-the-milestone) |
 | Named-save resume | Each C Borg at its fresh-run pin | Corresponding Angband revision | Save and resume hooks | Untested |
@@ -41,3 +43,7 @@ on Ubuntu x86-64 with GCC 15.2.0 at the original milestone commit.
 | --- | --- |
 | patched-borg-c with toolkit terminal recording hooks | `ef50be2475b1a6a61157aed2799ac645d18d5561e19a7c1da6b0f8f636568639` |
 | patched-borg-c observer-only control | `ed2ce3c1f63e52ad02894f3b3afa098c5b0926e3d5fa31da8bbd4e71ffeccac0` |
+
+| Tested Rust build (Linux x86-64, Debian GCC 14.2.0, Rust 1.100.1) | Executable SHA-256 |
+| --- | --- |
+| borg-rs with `borgh` fresh-run harness | `5720466c0ae5e50b379a0fbdf6719661bf6309f35cc836779acf45d2c7656bcb` |
