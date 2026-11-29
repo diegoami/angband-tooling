@@ -6,19 +6,31 @@ shipped with this component.
 
 ## Install
 
-Set `toolkit` to the absolute path to your angband-tooling checkout. Copy this
-component to any directory and put it on `PATH`. Running needs Python 3.12 and
-the native binary's runtime libraries. Preparing a build on Linux also needs
-Git, a C toolchain, CMake, Make and X11 development headers (for example
-`libx11-dev` on Debian). The test frontend runs without a display server.
+The component needs no build or package install: it is one Python script plus
+the native adapter and observer it ships with. Copy it anywhere you like and put
+it on `PATH`; the commands below work from the root of your angband-tooling
+checkout.
 
 ```sh
+toolkit=$(pwd)          # the angband-tooling checkout you are in
 work=$(mktemp -d /tmp/angband-runner.XXXXXXXX)
 mkdir -p "$work/bin" "$work/unrelated"
 cp -a "$toolkit/components/headless-runner-c/." "$work/bin/"
 export PATH="$work/bin:$PATH"
 cd "$work/unrelated"
 ```
+
+`$toolkit` is the checkout the component was copied from; the read-only check
+at the end of this README uses it as well. `$work` is a throwaway directory for
+the whole walkthrough: it holds the copy that goes on `PATH` in `$work/bin`,
+plus every build, specimen and results path used below. Nothing is written back
+into the checkout, so delete `$work` when you are done. If you start somewhere
+else, set `toolkit` to the absolute path of the checkout instead of `$(pwd)`.
+
+Running needs Python 3.12 and the native binary's runtime libraries. Preparing a
+build on Linux also needs Git, a C toolchain, CMake, Make and X11 development
+headers (for example `libx11-dev` on Debian). The test frontend runs without a
+display server.
 
 ## Example 1 · vanilla Angband
 
