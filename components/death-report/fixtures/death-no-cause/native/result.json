@@ -1,0 +1,18 @@
+{
+  "build": {
+    "source_commit": "c14fa18b0c94c29904ce834f243a5d2af1152935"
+  },
+  "character": "Measure Human Warrior",
+  "frontend": "test",
+  "outcome": "death",
+  "run_kind": "headless-observer",
+  "seed": 42,
+  "states": [
+    {
+      "decisions": 2919,
+      "depth": 7,
+      "kind": "death",
+      "turn": 30602
+    }
+  ]
+}

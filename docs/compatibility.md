@@ -13,6 +13,7 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | Fresh run | Either C Borg at other revisions | Corresponding Angband revision | Native frontend or observer to qualify | Untested |
 | Fresh run | borg-rs and borg-reborn-rs, pins pending | Pins pending | Respective Rust and native Angband harnesses | Untested |
 | Fresh run | Original Neo Borg and Mandos, pins pending | Pins pending | Matching Neo headless host and API | Untested |
+| Offline death report | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | C runner 0.3.1 run v1 manifest and optional native observer result | Verified for an observed natural death, a missing cause, and non-death controls. Read-only inputs and external Markdown output. [Reproduction and fixture provenance](../components/death-report/README.md#verify-the-milestone) |
 | Named-save resume | Each C Borg at its fresh-run pin | Corresponding Angband revision | Save and resume hooks | Untested |
 | Recording | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matching recorder hooks and stream schema | Untested |
 | Offline viewing | Each C Borg at its fresh-run pin | Corresponding Angband revision | Recognized recording stream schema | Untested |

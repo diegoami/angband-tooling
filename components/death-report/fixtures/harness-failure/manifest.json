@@ -1,0 +1,11 @@
+{
+  "operation": "fresh_run",
+  "outcome": {
+    "status": "harness_failure"
+  },
+  "schema": "angband-tooling/run/v1",
+  "tool": {
+    "id": "headless-runner-c",
+    "version": "0.3.1"
+  }
+}

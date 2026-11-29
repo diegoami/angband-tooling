@@ -1,0 +1,26 @@
+{
+  "artifacts": {
+    "native_result": "native/result.json"
+  },
+  "borg": {
+    "id": "original-c-borg",
+    "revision": "c14fa18b0c94c29904ce834f243a5d2af1152935"
+  },
+  "engine": {
+    "id": "angband",
+    "revision": "c14fa18b0c94c29904ce834f243a5d2af1152935"
+  },
+  "operation": "fresh_run",
+  "outcome": {
+    "borg_decisions": 2919,
+    "character": "Measure Human Warrior",
+    "final_tick": 30602,
+    "status": "death"
+  },
+  "schema": "angband-tooling/run/v1",
+  "seed": 42,
+  "tool": {
+    "id": "headless-runner-c",
+    "version": "0.3.1"
+  }
+}

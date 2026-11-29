@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Write an offline Markdown report for an observed C runner death."""
+
+import argparse
+from html import escape
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+SCHEMA = "angband-tooling/run/v1"
+MANIFEST = "manifest.json"
+CHECKOUT_ENTRY = "components/death-report/death-report"
+TESTED_VANILLA_REVISION = "c14fa18b0c94c29904ce834f243a5d2af1152935"
+NON_DEATH = {
+    "turn_cap": "capped run",
+    "stalled": "stall limit reached",
+    "wall_timeout": "wall time limit reached",
+    "harness_failure": "harness failed",
+    "crash": "engine crashed",
+    "completion": "game completed",
+    "saved": "game saved",
+}
+MARKDOWN_ESCAPES = str.maketrans({char: "\\" + char for char in "\\`*_[]|~"})
+
+
+def object_fields(value):
+    return value if isinstance(value, dict) else {}
+
+
+def read_object(path, source):
+    try:
+        if not path.is_file():
+            raise ValueError(f"Expected a JSON file at {source}")
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"Could not read {source}: {exc.strerror}") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Invalid JSON in {source}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected a JSON object in {source}")
+    return value
+
+
+def text(value):
+    if isinstance(value, str):
+        return value.strip() or None
+    return None
+
+
+def integer(value):
+    if type(value) is int and value >= 0:
+        return value
+    return None
+
+
+def character(value):
+    return None if value == "unknown" else text(value)
+
+
+def native_observations(attempt, manifest, outcome):
+    reference = text(object_fields(manifest.get("artifacts")).get("native_result"))
+    if reference is None:
+        raise ValueError("manifest.json does not reference a native result")
+    relative = Path(reference)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError("the native result reference must stay inside the attempt directory")
+    try:
+        path = (attempt / relative).resolve()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError(f"Could not resolve native result {reference!r}") from exc
+    if not path.is_relative_to(attempt):
+        raise ValueError("the native result reference must stay inside the attempt directory")
+
+    result = read_object(path, reference)
+    if (
+        result.get("frontend") != "test"
+        or result.get("run_kind") != "headless-observer"
+        or result.get("outcome") != "death"
+    ):
+        raise ValueError(f"{reference} is not a C observer death result")
+    states = result.get("states")
+    if not isinstance(states, list) or not states or object_fields(states[-1]).get("kind") != "death":
+        raise ValueError(f"{reference} does not contain a terminal death observation")
+    final = states[-1]
+    comparisons = (
+        ("seed", integer(manifest.get("seed")), integer(result.get("seed"))),
+        ("engine revision", text(object_fields(manifest.get("engine")).get("revision")),
+         text(object_fields(result.get("build")).get("source_commit"))),
+        ("final engine tick", integer(outcome.get("final_tick")), integer(final.get("turn"))),
+        ("Borg decisions", integer(outcome.get("borg_decisions")), integer(final.get("decisions"))),
+        ("character", character(outcome.get("character")), character(result.get("character"))),
+        ("cause", text(outcome.get("cause")), text(result.get("cause"))),
+    )
+    conflicts = [
+        name for name, primary, observed in comparisons
+        if primary is not None and observed is not None and primary != observed
+    ]
+    if conflicts:
+        raise ValueError(f"{reference} disagrees with manifest.json on {', '.join(conflicts)}")
+    return result, final, reference
+
+
+def markdown(value):
+    return escape(" ".join(str(value).splitlines()), quote=False).translate(MARKDOWN_ESCAPES)
+
+
+def report(attempt, manifest, outcome):
+    note = None
+    try:
+        native, final, native_source = native_observations(attempt, manifest, outcome)
+    except (ValueError, RecursionError) as exc:
+        native, final, native_source = {}, {}, ""
+        note = f"Optional native observations unavailable ({exc})."
+
+    def observation(label, primary, observed):
+        if primary is not None:
+            return (label, primary, MANIFEST)
+        return (label, observed, native_source)
+
+    borg = object_fields(manifest.get("borg"))
+    engine = object_fields(manifest.get("engine"))
+    identity = (
+        ("Borg", text(borg.get("id")), MANIFEST),
+        ("Borg revision", text(borg.get("revision")), MANIFEST),
+        ("Engine", text(engine.get("id")), MANIFEST),
+        ("Engine revision", text(engine.get("revision")), MANIFEST),
+        observation("Seed", integer(manifest.get("seed")), integer(native.get("seed"))),
+    )
+    observations = (
+        observation("Character", character(outcome.get("character")), character(native.get("character"))),
+        observation("Final engine tick", integer(outcome.get("final_tick")), integer(final.get("turn"))),
+        observation("Borg decisions", integer(outcome.get("borg_decisions")), integer(final.get("decisions"))),
+        ("Dungeon depth at death (levels)", integer(final.get("depth")), native_source),
+    )
+    _, cause, cause_source = observation("Cause", text(outcome.get("cause")), text(native.get("cause")))
+    lines = [
+        "# Natural death report", "",
+        "This summary describes the outcome recorded in `manifest.json`. "
+        "Retain the original attempt and build receipt for provenance.", "",
+    ]
+    combination = (
+        object_fields(manifest.get("tool")).get("version"),
+        borg.get("id"), borg.get("revision"), engine.get("id"), engine.get("revision"),
+    )
+    if combination != ("0.3.1", "original-c-borg", TESTED_VANILLA_REVISION, "angband", TESTED_VANILLA_REVISION):
+        lines.extend(["Compatibility for this runner version, Borg, and engine combination is untested.", ""])
+    for heading, rows in (("Run identity", identity), ("Final observations", observations)):
+        lines.extend([f"## {heading}", "", "| Field | Value | Source |", "| --- | --- | --- |"])
+        for label, value, source in rows:
+            if value is None:
+                lines.append(f"| {label} | Unavailable | — |")
+            else:
+                lines.append(f"| {label} | {markdown(value)} | {markdown(source)} |")
+        lines.append("")
+    lines.extend(["## Recorded cause of death", ""])
+    if cause is not None:
+        lines.extend([f"**{markdown(cause)}**", "", f"Source is {markdown(cause_source)}."])
+    else:
+        lines.append("cause not recorded.")
+        sources = f"{MANIFEST} and {native_source}" if native_source else MANIFEST
+        lines.extend(["", f"Sources checked were {markdown(sources)}."])
+    if note:
+        lines.extend(["", markdown(note)])
+    return "\n".join(lines) + "\n"
+
+
+def write_report(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n",
+            dir=path.parent, prefix=".death-report-", delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(content)
+        # Publish a complete file without overwriting a concurrent writer.
+        os.link(temporary, path)
+    except FileExistsError as exc:
+        raise ValueError(f"Output already exists: {path}. Choose a new path") from exc
+    finally:
+        if temporary is not None:
+            temporary.unlink()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("attempt", type=Path, help="C runner attempt directory")
+    parser.add_argument("--output", type=Path, required=True, help="new external Markdown report path")
+    args = parser.parse_args()
+    try:
+        attempt = args.attempt.resolve()
+        manifest_path = (attempt / MANIFEST).resolve()
+        if not manifest_path.is_relative_to(attempt):
+            raise ValueError("manifest.json must stay inside the attempt directory")
+        manifest = read_object(manifest_path, MANIFEST)
+        if (
+            manifest.get("schema") != SCHEMA
+            or object_fields(manifest.get("tool")).get("id") != "headless-runner-c"
+            or manifest.get("operation") != "fresh_run"
+        ):
+            raise ValueError(f"Offline death reporting requires a headless-runner-c fresh_run with schema {SCHEMA}")
+        outcome = object_fields(manifest.get("outcome"))
+        status = text(outcome.get("status"))
+        if status in NON_DEATH:
+            print(f"death-report: {NON_DEATH[status]} ({status}); no death report written", file=sys.stderr)
+            return 1
+        if status != "death":
+            raise ValueError(f"Unrecognized or missing manifest.json outcome.status: {status!r}")
+
+        output = args.output.parent.resolve() / args.output.name
+        if output.is_relative_to(attempt):
+            raise ValueError("Choose an output path outside the input attempt")
+        if any((parent / CHECKOUT_ENTRY).is_file() for parent in output.parents):
+            raise ValueError("Choose an output path outside the toolkit checkout")
+        write_report(output, report(attempt, manifest, outcome))
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"death-report: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

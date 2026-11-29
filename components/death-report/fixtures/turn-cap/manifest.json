@@ -1,0 +1,11 @@
+{
+  "operation": "fresh_run",
+  "outcome": {
+    "status": "turn_cap"
+  },
+  "schema": "angband-tooling/run/v1",
+  "tool": {
+    "id": "headless-runner-c",
+    "version": "0.3.1"
+  }
+}
