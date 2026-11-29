@@ -16,12 +16,14 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | Offline death report | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | C runner 0.3.1 run v1 manifest and optional native observer result | Verified for an observed natural death, a missing cause, and non-death controls. Read-only inputs and external Markdown output. [Reproduction and fixture provenance](../components/death-report/README.md#verify-the-milestone) |
 | Named-save resume | Each C Borg at its fresh-run pin | Corresponding Angband revision | Save and resume hooks | Untested |
 | Recording | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matching recorder hooks and stream schema | Untested |
-| Offline viewing | Each C Borg at its fresh-run pin | Corresponding Angband revision | Recognized recording stream schema | Untested |
+| Offline frame dump (`--turn --dump`) | Toolkit-authored fixture in the legacy native C Borg format | No engine required | Legacy `frames.jsonl` or `frames.jsonl.gz`, one full terminal frame followed by a cell delta | Verified for exact and between-turn seeks from read-only inputs. A delta-first stream is rejected. [Fixture and reproduction](../components/legacy-c-frame-viewer/README.md#milestone-1) |
+| Interactive offline viewing | Legacy native C Borg recordings | No engine required | Terminal frames, colors and optional panels | Untested |
 | Verified replay | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched executable, data, configuration and streams | Untested |
 | Human takeover | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched build, checkpoint/save and interactive frontend | Untested |
 
-Verified on Linux x86-64 with Debian GCC 14.2.0. Both examples were built
-with repository fetching disabled, each with only its own source checkout.
+The two C fresh-run examples above were verified on Linux x86-64 with
+Debian GCC 14.2.0. Each was built with repository fetching disabled and
+only its own source checkout.
 Each rebuilt executable receives its own hash in the external manifest.
 The independent review reproduced both fresh runs and selector rejections
 on Ubuntu x86-64 with GCC 15.2.0 at the original milestone commit.
