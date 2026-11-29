@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -48,6 +49,7 @@ class DeathReportTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         content = self.output.read_text(encoding="utf-8")
         for line in (
+            "Retain the original attempt and build receipt for provenance.",
             "| Borg | original-c-borg | manifest.json |",
             "| Borg revision | c14fa18b0c94c29904ce834f243a5d2af1152935 | manifest.json |",
             "| Engine | angband | manifest.json |",
@@ -61,6 +63,7 @@ class DeathReportTests(unittest.TestCase):
         ):
             self.assertIn(line, content)
         self.assertEqual(list(self.output.parent.iterdir()), [self.output])
+        self.assertNotIn("combination is untested", content)
 
     def test_cause_absent(self):
         run = self.invoke(FIXTURES / "death-no-cause")
@@ -95,6 +98,8 @@ class DeathReportTests(unittest.TestCase):
         content = self.output.read_text(encoding="utf-8")
         self.assertIn("| Dungeon depth at death (levels) | Unavailable |", content)
         self.assertIn("Optional native observations unavailable", content)
+        self.assertIn("Expected a JSON file at native/result.json", content)
+        self.assertNotIn(str(attempt), content)
         self.assertIn("**a wood spider**\n\nSource is manifest.json.", content)
 
     def test_referenced_native_result_supplies_missing_facts(self):
@@ -124,6 +129,40 @@ class DeathReportTests(unittest.TestCase):
         self.assertIn("| Seed | 42 | manifest.json |", content)
         self.assertIn("| Dungeon depth at death (levels) | Unavailable |", content)
         self.assertIn("disagrees with manifest.json on seed", content)
+
+    def test_conflicting_character_and_cause_make_native_depth_unavailable(self):
+        attempt = self.copy_attempt()
+        self.edit_json(
+            attempt / "native/result.json",
+            lambda data: data.update(character="Different Character", cause="a kobold"),
+        )
+        run = self.invoke(attempt)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        content = self.output.read_text(encoding="utf-8")
+        self.assertIn("| Character | Measure Human Warrior | manifest.json |", content)
+        self.assertIn("**a wood spider**\n\nSource is manifest.json.", content)
+        self.assertIn("| Dungeon depth at death (levels) | Unavailable |", content)
+        self.assertIn("disagrees with manifest.json on character, cause", content)
+
+    def test_other_c_source_is_reported_with_untested_compatibility(self):
+        attempt = self.copy_attempt()
+        revision = "cc4c3e43aa0a863ad2fc4adab8f930277d181900"
+
+        def select_patched_source(data):
+            data["borg"].update(id="patched-borg-c", revision=revision)
+            data["engine"]["revision"] = revision
+
+        self.edit_json(attempt / "manifest.json", select_patched_source)
+        self.edit_json(
+            attempt / "native/result.json",
+            lambda data: data["build"].update(source_commit=revision),
+        )
+        run = self.invoke(attempt)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        content = self.output.read_text(encoding="utf-8")
+        self.assertIn("| Borg | patched-borg-c | manifest.json |", content)
+        self.assertIn("Compatibility for this runner version, Borg, and engine combination is untested.", content)
+        self.assertIn("| Dungeon depth at death (levels) | 7 | native/result.json |", content)
 
     def test_native_reference_cannot_escape_attempt(self):
         attempt = self.copy_attempt()
@@ -165,6 +204,52 @@ class DeathReportTests(unittest.TestCase):
         self.assertIn("Output already exists", first_error + second_error)
         self.assertEqual(list(self.output.parent.iterdir()), [self.output])
         self.assertIn("**a wood spider**", self.output.read_text(encoding="utf-8"))
+
+    def test_read_only_toolkit_and_attempt(self):
+        attempt = self.copy_attempt()
+        toolkit = self.root / "toolkit"
+        runner = toolkit / "components/death-report/death-report"
+        runner.parent.mkdir(parents=True)
+        shutil.copy2(self.runner, runner)
+        self.runner = runner
+
+        def snapshot():
+            return {
+                path: path.read_bytes() if path.is_file() else None
+                for tree in (attempt, toolkit)
+                for path in tree.rglob("*")
+            }
+
+        before = snapshot()
+        for path in (*before, attempt, toolkit):
+            mode = path.stat().st_mode & 0o777
+            self.addCleanup(path.chmod, mode)
+            path.chmod(mode & ~0o222)
+        run = self.invoke(attempt)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(before, snapshot())
+        self.assertTrue(self.output.is_file())
+
+    @unittest.skipUnless(shutil.which("strace"), "strace is required for syscall checks")
+    def test_offline_file_and_process_syscalls(self):
+        trace = self.root / "death-report.strace"
+        run = subprocess.run(
+            ["strace", "-f", "-e", "trace=%file,%network", "-s", "4096", "-o", trace,
+             *self.command(FIXTURES / "death", self.output)],
+            cwd=self.unrelated, text=True, capture_output=True,
+        )
+        if run.returncode != 0 and "ptrace" in run.stderr and "Operation not permitted" in run.stderr:
+            self.skipTest("ptrace is unavailable")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        calls = trace.read_text(encoding="utf-8")
+        self.assertNotRegex(calls, r"\b(socket|connect|sendto|recvfrom)\(")
+        self.assertNotRegex(calls, r'execve(?:at)?\([^"\n]*"[^"\n]*/(?:angband|git)"')
+        for call in calls.splitlines():
+            if re.search(r"O_WRONLY|O_RDWR|O_CREAT|\b(mkdir|link|unlink|rename)(?:at)?\(", call):
+                for target in re.findall(r'"([^"]*)"', call):
+                    if target != "/dev/null":
+                        self.assertTrue(Path(target).is_relative_to(self.output.parent), call)
+        self.assertTrue(self.output.is_file())
 
 
 if __name__ == "__main__":

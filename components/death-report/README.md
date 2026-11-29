@@ -24,8 +24,9 @@ attempt. A plain directory or a separate results checkout works on a
 filesystem that supports hard links. For a death, the command creates the
 parent directory as needed and publishes the complete report atomically.
 An existing destination is kept, including when concurrent invocations
-choose the same file. Each invocation writes locally. Publication is a
-separate action.
+choose the same file. The report is created with owner-only permissions
+(`0600` before the umask). Each invocation writes locally. Publication is
+a separate action.
 
 | Exit | Meaning |
 | --- | --- |
@@ -51,10 +52,16 @@ fields. The report names the source for each recorded fact. Engine ticks,
 Borg decisions and dungeon levels are separate quantities.
 
 An absent, unreadable or incompatible native result yields a partial report
-with a note. The manifest takes precedence. The report uses
-`cause not recorded` when both sources lack a cause. The cause is an
-observation from the attempt. Causal diagnosis and replay are separate
-operations.
+with a note that uses the attempt-relative reference. When the records
+disagree on seed, engine revision, final tick, decision count, character or
+cause, the note lists the conflicting fields and the report uses the
+manifest alone. The report uses `cause not recorded` when neither usable
+source supplies a cause.
+
+The Markdown is a summary of the supplied records. Retain the original
+attempt and build receipt for provenance. Different attempts or fixtures
+with the same reported facts can produce identical summaries. Evidence
+packaging, causal diagnosis and replay are separate operations.
 
 ## Verify the milestone
 
@@ -76,6 +83,9 @@ python3 -B "$toolkit/components/death-report/test_death_report.py"
 The fixture's engine and original C Borg both use vanilla Angband revision
 `c14fa18b0c94c29904ce834f243a5d2af1152935`. The reporter was exercised on
 the reduced fixture and its original C runner 0.3.1 attempt, including an
-external run with the toolkit and input read-only. The evidence covers this
-C fresh-run artifact format. Other producers and historical formats need
-their own fixtures and qualification.
+external run with the toolkit and input read-only. The test suite checks
+read-only operation and, where `strace` and `ptrace` are available, file,
+process and network calls. Other combinations that declare the supported
+C format can be summarized with an untested-compatibility note in the
+report. Other producers and historical formats need their own fixtures
+and qualification.

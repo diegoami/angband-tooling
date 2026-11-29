@@ -12,6 +12,7 @@ import tempfile
 SCHEMA = "angband-tooling/run/v1"
 MANIFEST = "manifest.json"
 CHECKOUT_ENTRY = "components/death-report/death-report"
+TESTED_VANILLA_REVISION = "c14fa18b0c94c29904ce834f243a5d2af1152935"
 NON_DEATH = {
     "turn_cap": "capped run",
     "stalled": "stall limit reached",
@@ -28,15 +29,17 @@ def object_fields(value):
     return value if isinstance(value, dict) else {}
 
 
-def read_object(path):
-    if not path.is_file():
-        raise ValueError(f"Expected a JSON file at {path}")
+def read_object(path, source):
     try:
+        if not path.is_file():
+            raise ValueError(f"Expected a JSON file at {source}")
         value = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as exc:
-        raise ValueError(f"Invalid JSON in {path}: {exc}") from exc
+    except OSError as exc:
+        raise ValueError(f"Could not read {source}: {exc.strerror}") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Invalid JSON in {source}: {exc}") from exc
     if not isinstance(value, dict):
-        raise ValueError(f"Expected a JSON object in {path}")
+        raise ValueError(f"Expected a JSON object in {source}")
     return value
 
 
@@ -63,11 +66,14 @@ def native_observations(attempt, manifest, outcome):
     relative = Path(reference)
     if relative.is_absolute() or ".." in relative.parts:
         raise ValueError("the native result reference must stay inside the attempt directory")
-    path = (attempt / relative).resolve()
+    try:
+        path = (attempt / relative).resolve()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError(f"Could not resolve native result {reference!r}") from exc
     if not path.is_relative_to(attempt):
         raise ValueError("the native result reference must stay inside the attempt directory")
 
-    result = read_object(path)
+    result = read_object(path, reference)
     if (
         result.get("frontend") != "test"
         or result.get("run_kind") != "headless-observer"
@@ -84,10 +90,15 @@ def native_observations(attempt, manifest, outcome):
          text(object_fields(result.get("build")).get("source_commit"))),
         ("final engine tick", integer(outcome.get("final_tick")), integer(final.get("turn"))),
         ("Borg decisions", integer(outcome.get("borg_decisions")), integer(final.get("decisions"))),
+        ("character", character(outcome.get("character")), character(result.get("character"))),
+        ("cause", text(outcome.get("cause")), text(result.get("cause"))),
     )
-    for name, primary, observed in comparisons:
-        if primary is not None and observed is not None and primary != observed:
-            raise ValueError(f"{reference} disagrees with manifest.json on {name}")
+    conflicts = [
+        name for name, primary, observed in comparisons
+        if primary is not None and observed is not None and primary != observed
+    ]
+    if conflicts:
+        raise ValueError(f"{reference} disagrees with manifest.json on {', '.join(conflicts)}")
     return result, final, reference
 
 
@@ -99,7 +110,7 @@ def report(attempt, manifest, outcome):
     note = None
     try:
         native, final, native_source = native_observations(attempt, manifest, outcome)
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (ValueError, RecursionError) as exc:
         native, final, native_source = {}, {}, ""
         note = f"Optional native observations unavailable ({exc})."
 
@@ -124,7 +135,17 @@ def report(attempt, manifest, outcome):
         ("Dungeon depth at death (levels)", integer(final.get("depth")), native_source),
     )
     _, cause, cause_source = observation("Cause", text(outcome.get("cause")), text(native.get("cause")))
-    lines = ["# Natural death report", "", "Outcome recorded in `manifest.json`.", ""]
+    lines = [
+        "# Natural death report", "",
+        "This summary describes the outcome recorded in `manifest.json`. "
+        "Retain the original attempt and build receipt for provenance.", "",
+    ]
+    combination = (
+        object_fields(manifest.get("tool")).get("version"),
+        borg.get("id"), borg.get("revision"), engine.get("id"), engine.get("revision"),
+    )
+    if combination != ("0.3.1", "original-c-borg", TESTED_VANILLA_REVISION, "angband", TESTED_VANILLA_REVISION):
+        lines.extend(["Compatibility for this runner version, Borg, and engine combination is untested.", ""])
     for heading, rows in (("Run identity", identity), ("Final observations", observations)):
         lines.extend([f"## {heading}", "", "| Field | Value | Source |", "| --- | --- | --- |"])
         for label, value, source in rows:
@@ -174,7 +195,7 @@ def main():
         manifest_path = (attempt / MANIFEST).resolve()
         if not manifest_path.is_relative_to(attempt):
             raise ValueError("manifest.json must stay inside the attempt directory")
-        manifest = read_object(manifest_path)
+        manifest = read_object(manifest_path, MANIFEST)
         if (
             manifest.get("schema") != SCHEMA
             or object_fields(manifest.get("tool")).get("id") != "headless-runner-c"
