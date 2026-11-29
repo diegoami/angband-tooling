@@ -15,7 +15,10 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | Fresh run | Original Neo Borg and Mandos, pins pending | Pins pending | Matching Neo headless host and API | Untested |
 | Offline death report | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | C runner 0.3.1 run v1 manifest and optional native observer result | Verified for an observed natural death, a missing cause, and non-death controls. Read-only inputs and external Markdown output. [Reproduction and fixture provenance](../components/death-report/README.md#verify-the-milestone) |
 | Named-save resume | Each C Borg at its fresh-run pin | Corresponding Angband revision | Save and resume hooks | Untested |
-| Recording | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matching recorder hooks and stream schema | Untested |
+| Terminal recording | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) at the same revision | Native test frontend and toolkit terminal hooks via `prepare --record`, plain legacy C JSONL | Verified on the recorder executable below. Seed 42, tick cap 1,000, 131 decisions, 158 frames and exit 0 from an unrelated directory with a read-only toolkit. [Reproduction](../components/headless-runner-c/README.md#c-recorder-milestone-1) |
+| Terminal recording | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) at the same revision | Observer-only build without terminal recording hooks | Unsupported. Exit 2 with a rebuild diagnostic before launch or output creation. |
+| Terminal recording | Other C Borg builds | Corresponding Angband revision | Recording hooks to qualify | Untested |
+| Offline frame dump (`--turn --dump`) | Real game recorded with the patched-borg-c recorder build below | No engine required for viewing | Plain `frames.jsonl` with full frames and deltas | Verified at ticks 1 (town) and 990 (first dungeon level). [Commands and observations](../components/headless-runner-c/README.md#c-recorder-milestone-1) |
 | Offline frame dump (`--turn --dump`) | Toolkit-authored fixture in the legacy native C Borg format | No engine required | Legacy `frames.jsonl` or `frames.jsonl.gz`, one full terminal frame followed by a cell delta | Verified for exact and between-turn seeks from read-only inputs. A delta-first stream is rejected. [Fixture and reproduction](../components/legacy-c-frame-viewer/README.md#milestone-1) |
 | Interactive offline viewing | Legacy native C Borg recordings | No engine required | Terminal frames, colors and optional panels | Untested |
 | Verified replay | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched executable, data, configuration and streams | Untested |
@@ -33,3 +36,8 @@ on Ubuntu x86-64 with GCC 15.2.0 at the original milestone commit.
 | --- | --- |
 | Original C Borg | `33292bedfe28c55f4b5e8da2032482501ed2bb0c1b173f050b958a4782331592` |
 | patched-borg-c | `9fa82cba8a8fb65df8ef7046fffcb59786352a904cabae0ecf884124b2cd5bea` |
+
+| Tested C recorder M1 build (Linux x86-64, Debian GCC 14.2.0) | Executable SHA-256 |
+| --- | --- |
+| patched-borg-c with toolkit terminal recording hooks | `ef50be2475b1a6a61157aed2799ac645d18d5561e19a7c1da6b0f8f636568639` |
+| patched-borg-c observer-only control | `ed2ce3c1f63e52ad02894f3b3afa098c5b0926e3d5fa31da8bbd4e71ffeccac0` |

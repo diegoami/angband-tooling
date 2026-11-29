@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 ORIGINAL_BORG = "original-c-borg"
 PATCHED_BORG = "patched-borg-c"
 LEGACY_BORG = "better-borg-c"
@@ -27,7 +27,10 @@ PINNED_BORGS = {VANILLA_REVISION: ORIGINAL_BORG, HARNESS_REVISION: PATCHED_BORG}
 NATIVE = Path(__file__).resolve().parent / "native"
 HARNESS = NATIVE / "measure-native.py"
 OBSERVER_FILES = ("native-observer.c", "native-observer.h")
+RECORDER_FILES = ("terminal-recorder.c", "terminal-recorder.h")
+FRAME_FORMAT = "angband-tooling/legacy-c-frames/v1"
 PREVIOUS_HARNESS_HASHES = (
+    "18836c9031c53102505f410a7b5cbdd729c92a214d9d868c0e08e70066b3310b",
     "e2dc894b852410fb457f941a849b0894353b15935104b0a439749bcaef82ccad",
     "9b0e4e636917160c164c3cd5d6ba5e515ff5f7f90dd150361cb2481939b3c57f",
 )
@@ -174,6 +177,8 @@ def prepare(args):
             ["git", "rev-parse", "HEAD"], cwd=source, env=env, text=True,
         ).strip()
     borg, engine = identities(args.borg, revision)
+    if args.record:
+        require_recorder_pin(args.borg, revision)
     build.parent.mkdir(parents=True, exist_ok=True)
     checkout = nullcontext(source) if source else tempfile.TemporaryDirectory(
         prefix=".angband-source-", dir=build.parent,
@@ -190,6 +195,8 @@ def prepare(args):
             sys.executable, "-I", "-B", str(HARNESS), "prepare", "--source", str(local),
             "--ref", revision, "--observe", "--output", str(build),
         ]
+        if args.record:
+            command.append("--record")
         if source_url:
             command.extend(("--source-url", source_url))
         subprocess.run(
@@ -205,6 +212,13 @@ def pin(args):
     outside_toolkit(specimen)
     borg, engine = identities(PATCHED_BORG, HARNESS_REVISION)
     return write_specimen(specimen, build, borg, engine)
+
+
+def require_recorder_pin(implementation, revision):
+    if implementation != PATCHED_BORG or revision != HARNESS_REVISION:
+        raise ValueError(
+            f"Terminal recording requires --borg {PATCHED_BORG} at {HARNESS_REVISION}"
+        )
 
 
 def run(args):
@@ -252,6 +266,16 @@ def run(args):
     if not isinstance(expected, str) or len(expected) != 64:
         raise ValueError(f"{specimen} must pin 'build_receipt_sha256'. Use the pin command")
     receipt, digest = check_build(build, revision, expected)
+    if args.record:
+        require_recorder_pin(args.borg, revision)
+        if receipt.get("terminal_frame_format") != FRAME_FORMAT or any(
+            receipt["tools_sha256"].get(name) != sha256((NATIVE / name).read_bytes())
+            for name in RECORDER_FILES
+        ):
+            raise ValueError(
+                "Specimen build lacks compatible terminal recording hooks. "
+                "Use headless-runner-c prepare --record to build a new specimen"
+            )
     source = receipt.get("source_provenance") or {"kind": "unrecorded"}
 
     output.mkdir(parents=True, exist_ok=True)
@@ -313,6 +337,11 @@ def run(args):
             "respawn_winners": False,
         },
     }
+    if args.record:
+        command.append("--record")
+        artifacts["terminal_frames"] = "native/frames.jsonl"
+        manifest["operation"] = "record"
+        manifest["recording"] = {"frame_format": FRAME_FORMAT}
     result = {}
     status = 1
     try:
@@ -324,6 +353,8 @@ def run(args):
         native_result = attempt / artifacts["native_result"]
         if native_result.is_file():
             result = read_object(native_result)
+            if args.record and result.get("error"):
+                manifest["error"] = result["error"]
     except (OSError, ValueError) as exc:
         manifest["error"] = str(exc)
     states = result.get("states") or []
@@ -368,6 +399,7 @@ def main():
         handler = prepare if action == "prepare" else pin
         if action == "prepare":
             add_borg_selector(parser)
+            parser.add_argument("--record", action="store_true", help="compile in terminal recording hooks")
             parser.add_argument("--source", type=Path, help="local Git repository for the selected game, for offline builds")
             parser.add_argument("--revision", help="commit in the selected source (default: its current HEAD)")
         args = parser.parse_args(sys.argv[2:])
@@ -378,6 +410,7 @@ def main():
         )
         parser.add_argument("--version", action="version", version=VERSION)
         add_borg_selector(parser)
+        parser.add_argument("--record", action="store_true", help="capture legacy terminal frames")
         parser.add_argument("--specimen", required=True, type=Path)
         parser.add_argument("--output-dir", required=True, type=Path, help="external root for unique attempts")
         parser.add_argument("--seed", required=True, type=int, help="unsigned 32-bit game seed")

@@ -2,12 +2,13 @@
 
 Run a fresh, seeded game with the original C Borg from vanilla Angband or
 explicitly select `patched-borg-c`. Both use the test frontend and the observer
-shipped with this component.
+shipped with this component. The pinned patched-borg-c build also supports
+opt-in terminal recording.
 
 ## Install
 
-The component needs no build or package install: it is one Python script plus
-the native adapter and observer it ships with. Copy it anywhere you like and put
+The component needs no build or package install: it is a Python CLI with a
+bundled native adapter, observer and terminal recorder. Copy it anywhere you like and put
 it on `PATH`; the commands below work from the root of your angband-tooling
 checkout.
 
@@ -85,6 +86,72 @@ All launches use local files. Keep each specimen with its build directory,
 since the specimen resolves the build path relative to its JSON file. The
 runner checks the pinned build receipt, executable and game data before launch.
 
+## C recorder Milestone 1
+
+From an unrelated directory, use an absolute path to your toolkit checkout and
+choose an external work directory. The checkout can be read-only. The only
+game source needed is the patched-borg-c pin below. To prepare from an existing
+local game checkout, add `--source /absolute/path/to/patched-borg-c`.
+
+```sh
+toolkit=/absolute/path/to/angband-tooling
+work=/absolute/path/to/external-work
+runner="$toolkit/components/headless-runner-c/headless-runner-c"
+viewer="$toolkit/components/legacy-c-frame-viewer/view-recorded-frames"
+
+"$runner" prepare --record --borg patched-borg-c \
+  --revision cc4c3e43aa0a863ad2fc4adab8f930277d181900 \
+  --build "$work/record-build" --specimen "$work/record.json"
+
+"$runner" --record --borg patched-borg-c --specimen "$work/record.json" \
+  --seed 42 --turn-cap 1000 --timeout 120 --stall-timeout 30 \
+  --output-dir "$work/recordings"
+```
+
+Set `attempt` to the `attempt_dir` printed by the run. Its `manifest.json`
+records the engine and Borg revisions, executable SHA-256, seed, stopping rules
+and frame format. The build receipt pins the recorder sources and game data.
+The native result includes the executable path and the frame file SHA-256.
+
+```sh
+attempt=/absolute/path/to/the/printed/attempt-directory
+"$viewer" "$attempt/native" --turn 1 --dump
+"$viewer" "$attempt/native" --turn 990 --dump
+```
+
+The qualification run ended at tick 1,000 with 131 Borg decisions and 158
+frames. At tick 1 the dump showed `Town`, a broad town map and a `Down
+staircase` under the player. At tick 990 the dump showed `50' (L1)`, a small
+dungeon room and `Open floor` under the player. Both dumps showed HP 20.
+
+The plain `frames.jsonl` stream uses
+`angband-tooling/legacy-c-frames/v1`. Each row captures the main terminal after
+the command-boundary redraw. Rows contain absolute engine ticks, dimensions,
+game status, row-major cell offsets with character codes and attributes, and
+an RGB palette when needed. The stream starts with a full frame and emits a
+new full frame every 100 frames or when the terminal geometry changes. Between
+full frames it stores changed cells. Multiple frames can share one tick and
+the viewer selects the last frame at that tick. The last captured command
+boundary can precede the engine tick cap.
+
+Use the observer-only specimen from Example 2 to exercise the missing-hooks
+diagnostic. It uses the same Angband and Borg revision.
+
+```sh
+"$runner" --record --borg patched-borg-c --specimen "$work/patched-borg-c.json" \
+  --seed 42 --turn-cap 1000 --output-dir "$work/missing-hooks"
+```
+
+This exits 2 with “Specimen build lacks compatible terminal recording hooks”
+and directs you to `prepare --record`. It exits before creating the output
+directory or launching Angband. Omit `--record` from the run command for
+ordinary headless play with either specimen.
+
+M1 qualifies fresh seeded terminal recording and offline text dumps on the
+pinned build. The seed configures the game and the harness continues to use
+the native system clock. Deterministic key replay, human takeover, named-save
+resume and interactive viewer panels have separate acceptance criteria.
+
 ## Verify a selector mismatch
 
 ```sh
@@ -129,6 +196,5 @@ from the runner, native engine and snapshot children. The clone is disposable
 with `$work`; run `chmod -R u+w "$rokit"` before you remove it.
 
 The shipped observer and measurement harness are attributed in
-[native/ATTRIBUTION.md](native/ATTRIBUTION.md). The verified operation is a
-fresh run. Resume, recording, offline viewing, verified replay and human
-takeover need their own adapters or evidence.
+[native/ATTRIBUTION.md](native/ATTRIBUTION.md). See the [compatibility table](../../docs/compatibility.md) for qualified builds
+and operations.

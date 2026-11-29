@@ -14,13 +14,17 @@ import re
 ADAPTER_DIR = Path(__file__).resolve().parent
 ORIGINAL_HARNESS_REVISION = 'cc4c3e43aa0a863ad2fc4adab8f930277d181900'
 OBSERVER_FILES = ('native-observer.c', 'native-observer.h')
+RECORDER_FILES = ('terminal-recorder.c', 'terminal-recorder.h')
+FRAME_FORMAT = 'angband-tooling/legacy-c-frames/v1'
+FRAME_FILE = 'frames.jsonl'
 LOADED_RUNNER_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 HARNESS_PROVENANCE = {'source_revision': ORIGINAL_HARNESS_REVISION,
                       'sha256': LOADED_RUNNER_SHA256}
 
 
 def sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def calendar_snapshot():
@@ -76,6 +80,9 @@ def prepare(args):
                 'compiler': subprocess.check_output(['cc', '--version'], text=True).splitlines()[0],
                 'platform': subprocess.check_output(['uname', '-sm'], text=True).strip(),
                 'tools_sha256': {name: sha(ADAPTER_DIR / name) for name in ('measure-native.py', *OBSERVER_FILES)}}
+    if args.record:
+        manifest['terminal_frame_format'] = FRAME_FORMAT
+        manifest['tools_sha256'].update({name: sha(ADAPTER_DIR / name) for name in RECORDER_FILES})
     write(out / 'build.json', manifest)
     if args.observe:
         for name in OBSERVER_FILES:
@@ -95,6 +102,18 @@ def prepare(args):
         named_play_bridge(source)
         with (source / 'CMakeLists.txt').open('a') as f:
             f.write('\ntarget_sources(OurExecutable PRIVATE src/native-observer.c)\n')
+    if args.record:
+        for name in RECORDER_FILES:
+            (source / 'src' / name).write_bytes((ADAPTER_DIR / name).read_bytes())
+        for name in ('main-test.c', 'ui-game.c'):
+            path = source / 'src' / name
+            path.write_text('#include "terminal-recorder.h"\n' + path.read_text())
+        replace(source / 'src/main-test.c', 'term_data_link(0);',
+                'term_data_link(0);\n\trecord_terminal_init();')
+        replace(source / 'src/ui-game.c', '\t\t\tpre_turn_refresh();',
+                '\t\t\tpre_turn_refresh();\n\t\t\trecord_terminal_frame();')
+        with (source / 'CMakeLists.txt').open('a') as f:
+            f.write('\ntarget_sources(OurExecutable PRIVATE src/terminal-recorder.c)\n')
     with (source / 'CMakeLists.txt').open('a') as f:
         f.write(f'\nadd_compile_definitions(PRIVATE_USER_PATH="{out / "private-user"}")\n')
     env = os.environ.copy()
@@ -214,6 +233,8 @@ def run(args):
     manifest = json.loads((build / 'build.json').read_text())
     if not manifest['complete'] or not manifest['instrumented']:
         raise ValueError('Require complete observer build')
+    if args.record and manifest.get('terminal_frame_format') != FRAME_FORMAT:
+        raise ValueError('Build lacks the terminal recording hooks; rebuild with prepare --record')
     if sha(build / 'build/game/angband') != manifest['binary_sha256']:
         raise ValueError('Binary no longer matches build manifest')
     for name, digest in manifest['data_sha256'].items():
@@ -241,6 +262,8 @@ def run(args):
             env.pop(key)
     env.update(BORG_MEASURE_SEED=str(args.seed), BORG_MEASURE_CAP=str(args.cap),
                BORG_MEASURE_DIR=str(out), LC_ALL='C.UTF-8', LANG='C.UTF-8')
+    if args.record:
+        env['BORG_RECORD_FRAMES'] = str(out / FRAME_FILE)
     for key in ('BORG_MEASURE_NO_SAVES', 'BORG_MEASURE_LOAD'):
         env.pop(key, None)
     for key in ('BORG_MEASURE_PLAY_TURNS', 'BORG_MEASURE_FINAL_SAVE'):
@@ -265,6 +288,8 @@ def run(args):
               'environment': {k: env[k] for k in ('BORG_MEASURE_SEED', 'BORG_MEASURE_CAP', 'BORG_MEASURE_DIR', 'LC_ALL', 'LANG', 'BORG_MEASURE_NO_SAVES', 'BORG_MEASURE_LOAD') if k in env},
               'build': manifest, 'frontend': 'test', 'run_kind':'headless-observer', 'character': 'unknown',
               'configuration_sha256': sha(out / 'user/borg.txt'), 'outcome': 'harness_failure'}
+    if args.record:
+        result['terminal_frame_format'] = FRAME_FORMAT
     if play_turns:
         result.update(turn_cap=None, requested_additional_turns=play_turns,
                       stop_boundary='first command boundary at or after the additional-turn target',
@@ -283,6 +308,12 @@ def run(args):
         states = parse_states(trace)
         result['states'] = states
         result['outcome'] = classify(p.returncode, states, interrupted)
+        if args.record and result['outcome'] in ('turn_cap', 'death', 'completion'):
+            frames = out / FRAME_FILE
+            if not frames.is_file() or not frames.stat().st_size:
+                result['outcome'] = 'recording_failure'
+                result['error'] = 'No terminal frames captured by the native recording hooks'
+                print(result['error'], flush=True)
         lines = trace.splitlines()
         result['cause'] = next((line[6:] for line in lines if line.startswith('CAUSE ')), None)
         result['character'] = next((line[10:] for line in lines if line.startswith('CHARACTER ')), 'unknown')
@@ -326,6 +357,7 @@ def main():
     prep.add_argument('--ref', required=True)
     prep.add_argument('--output', type=Path, required=True)
     prep.add_argument('--observe', action='store_true')
+    prep.add_argument('--record', action='store_true', help='compile in terminal recording hooks')
     prep.add_argument('--retry', action='store_true', help='retain failed attempt receipts and rebuild same output')
     r = sub.add_parser('run')
     r.add_argument('--build', type=Path, required=True)
@@ -336,11 +368,14 @@ def main():
     r.add_argument('--stall-timeout', type=int, default=30)
     r.add_argument('--random-birth', action='store_true', help='native random race and class for a NEW character; fixed cohort defaults unchanged')
     r.add_argument('--load', type=Path, help='diagnostic load; continuation reproducibility is not assumed')
+    r.add_argument('--record', action='store_true', help='write a legacy terminal frame stream')
     r.add_argument('--no-saves', action='store_true', help='observer non-interference control')
     args = p.parse_args()
     if args.action == 'run' and (not 0 <= args.seed <= 0xffffffff or args.cap < 2 or args.timeout < 1):
         p.error('seed must be uint32, cap >=2 and timeout positive')
     if args.action == 'prepare':
+        if args.record and not args.observe:
+            p.error('--record requires --observe')
         return prepare(args)
     existed = args.output.exists()
     try:

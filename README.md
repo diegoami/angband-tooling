@@ -5,7 +5,7 @@ with `--borg` and a local, pinned build with `--specimen`.
 
 | Component | Status |
 | --- | --- |
-| [headless-runner-c](components/headless-runner-c/README.md) | Seeded fresh runs with vanilla Angband by default and an explicit patched-borg-c option |
+| [headless-runner-c](components/headless-runner-c/README.md) | Seeded fresh runs with vanilla Angband by default and an explicit patched-borg-c option with [opt-in terminal recording](components/headless-runner-c/README.md#c-recorder-milestone-1) |
 | [death-report](components/death-report/README.md) | Offline Markdown reports from C runner natural deaths |
 | [Legacy C frame viewer](components/legacy-c-frame-viewer/README.md) | Offline terminal frames from retained C recordings |
 | headless-runner-rust | Planned for borg-rs and borg-reborn-rs |
