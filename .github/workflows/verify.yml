@@ -1,0 +1,26 @@
+name: Verify offline reports
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    name: Offline fixture tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Verify Zoo report counts
+        run: python3 -B components/zoo-report/test_zoo_report.py
+      - name: Test death reports
+        run: python3 -B components/death-report/test_death_report.py
+      - name: Test legacy frame viewing
+        run: python3 -B components/legacy-c-frame-viewer/test_view_recorded_frames.py
+      - name: Test the scenario creator
+        run: python3 -B components/scenario-creator/test_scenario_creator.py
