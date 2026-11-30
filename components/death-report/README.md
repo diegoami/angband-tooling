@@ -42,8 +42,10 @@ The attempt must have a `manifest.json` with schema
 for `death`. It checks the status before opening any optional artifact or
 creating output.
 
-The manifest supplies the Borg and engine identities and revisions, seed,
-character, final engine tick, Borg decision count and cause. The optional
+The manifest supplies the operation, Borg and engine identities and
+revisions, seed, character, final engine tick, Borg decision count and
+cause. The report includes the recording frame format when the manifest
+provides it. The optional
 path in `artifacts.native_result` is relative to the attempt. The current
 runner writes `native/result.json` with the `test` frontend and
 `headless-observer` run kind. A matching native death result supplies

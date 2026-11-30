@@ -50,6 +50,7 @@ class DeathReportTests(unittest.TestCase):
         content = self.output.read_text(encoding="utf-8")
         for line in (
             "Retain the original attempt and build receipt for provenance.",
+            r"| Operation | fresh\_run | manifest.json |",
             "| Borg | original-c-borg | manifest.json |",
             "| Borg revision | c14fa18b0c94c29904ce834f243a5d2af1152935 | manifest.json |",
             "| Engine | angband | manifest.json |",

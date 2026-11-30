@@ -129,6 +129,12 @@ class CemeteryManagerTests(unittest.TestCase):
         case = self.invoke("get", expected_id, "--verify")
         self.assertEqual(case["provenance"]["run"]["operation"], "record")
         self.assertEqual(case["provenance"]["run"]["recording"], run["recording"])
+        retained_report = (self.cemetery / "cases" / expected_id / "report.md").read_text()
+        self.assertIn("| Operation | record | manifest.json |", retained_report)
+        self.assertIn(
+            "| Recording frame format | angband-tooling/legacy-c-frames/v1 | manifest.json |",
+            retained_report,
+        )
         files = {entry["path"]: entry["role"] for entry in case["files"]}
         recorded = "attempt/native/recorded.jsonl"
         self.assertEqual(files[recorded], "recording")

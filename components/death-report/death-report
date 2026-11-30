@@ -121,13 +121,19 @@ def report(attempt, manifest, outcome):
 
     borg = object_fields(manifest.get("borg"))
     engine = object_fields(manifest.get("engine"))
-    identity = (
+    operation = text(manifest.get("operation"))
+    identity = [
+        ("Operation", operation, MANIFEST),
         ("Borg", text(borg.get("id")), MANIFEST),
         ("Borg revision", text(borg.get("revision")), MANIFEST),
         ("Engine", text(engine.get("id")), MANIFEST),
         ("Engine revision", text(engine.get("revision")), MANIFEST),
         observation("Seed", integer(manifest.get("seed")), integer(native.get("seed"))),
-    )
+    ]
+    frame_format = text(object_fields(manifest.get("recording")).get("frame_format"))
+    if frame_format is not None:
+        identity.append(("Recording frame format", frame_format, MANIFEST))
+
     observations = (
         observation("Character", character(outcome.get("character")), character(native.get("character"))),
         observation("Final engine tick", integer(outcome.get("final_tick")), integer(final.get("turn"))),
@@ -141,7 +147,7 @@ def report(attempt, manifest, outcome):
         "Retain the original attempt and build receipt for provenance.", "",
     ]
     combination = (
-        object_fields(manifest.get("tool")).get("version"), manifest.get("operation"),
+        object_fields(manifest.get("tool")).get("version"), operation,
         borg.get("id"), borg.get("revision"), engine.get("id"), engine.get("revision"),
     )
     if combination != ("0.3.1", "fresh_run", "original-c-borg", TESTED_VANILLA_REVISION, "angband", TESTED_VANILLA_REVISION):
