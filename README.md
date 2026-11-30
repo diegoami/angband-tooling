@@ -8,7 +8,7 @@ with `--borg` and a local, pinned build with `--specimen`.
 | [headless-runner-c](components/headless-runner-c/README.md) | Seeded fresh runs with vanilla Angband by default and an explicit patched-borg-c option with [opt-in terminal recording](components/headless-runner-c/README.md#c-recorder-milestone-1) |
 | [death-report](components/death-report/README.md) | Offline Markdown reports from C runner natural deaths |
 | [Legacy C frame viewer](components/legacy-c-frame-viewer/README.md) | Offline terminal frames from retained C recordings |
-| headless-runner-rust | Planned for borg-rs and borg-reborn-rs |
+| [headless-runner-rust](components/headless-runner-rust/README.md) | Seeded fresh runs with pinned borg-rs |
 | headless-runner-neo | Planned for the original Neo Borg and Mandos |
 
 The [compatibility table](docs/compatibility.md) tracks evidence by operation,
