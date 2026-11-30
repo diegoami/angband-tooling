@@ -68,14 +68,17 @@ before the next key request. A fresh game starts at tick 1. Player turns,
 Borg decisions, and emitted keys are measured separately. The run can end
 earlier on death, wall or stall limits, or a harness failure. The defaults
 are 120 seconds wall time and 30 seconds without progress in the flushed
-key log. A turn cap or natural death exits 0. Process or harness failures
+key log. A turn cap or natural death exits 0. The harness supervisor uses the same
+Python interpreter as the runner. Process or harness failures
 exit 1 and retain their receipts. The qualification run reached tick 1,000
 with 100 player turns, 131 Borg decisions and 261 keys. The engine and
 harness each exited 0.
 
 The command prints the unique `attempt_dir`. Its `manifest.json` uses the
 same run schema as the C runner, with the seed, engine and Borg pins, stopping
-rule, and actual tick and outcome. The build receipt pins the executable,
+rule, and actual tick and outcome. `outcome.final_tick` comes from the native
+summary. `outcome.last_observed_tick` is the supervisor’s most recent
+progress sample and can be earlier or absent. The build receipt pins the executable,
 harness scripts, configuration and native game data. The run manifest records
 the executable path and SHA-256, and the supervisor rehashes the executable
 before and after launch. The raw summary, supervisor receipt, key log,

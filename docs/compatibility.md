@@ -26,24 +26,30 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | Verified replay | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched executable, data, configuration and streams | Untested |
 | Human takeover | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched build, checkpoint/save and interactive frontend | Untested |
 
-The two C fresh-run examples above were verified on Linux x86-64 with
-Debian GCC 14.2.0. Each was built with repository fetching disabled and
-only its own source checkout.
-Each rebuilt executable receives its own hash in the external manifest.
-The independent review reproduced both fresh runs and selector rejections
-on Ubuntu x86-64 with GCC 15.2.0 at the original milestone commit.
-[Independent review](https://github.com/diegoami/angband-tooling/pull/9#pullrequestreview-6100147162)
+The original C Borg and patched-borg-c fresh runs were verified on Linux
+x86-64 with Debian GCC 14.2.0. Their independent review reproduced both runs
+and selector rejections on Ubuntu x86-64 with GCC 15.2.0.
+[C runner review](https://github.com/diegoami/angband-tooling/pull/9#pullrequestreview-6100147162)
 
-| Tested observer build | Executable SHA-256 |
+The borg-rs fresh run was verified on Linux x86-64 with Debian GCC 14.2.0,
+Rust 1.100.1 and CMake 4.4.5. Its independent review reproduced the offline
+build, exact-tick run and selector rejection on Linux x86-64 with Debian GCC
+12.2.0, Rust 1.100.1 and CMake 3.25.1.
+[Rust runner review at `184c50e`](https://github.com/diegoami/angband-tooling/pull/13#issuecomment-7277006985)
+
+Each implementation build used its own source checkout with repository
+fetching disabled. The run manifest records the hash of the actual executable.
+
+| C runner fresh-run qualification build | Executable SHA-256 |
 | --- | --- |
 | Original C Borg | `33292bedfe28c55f4b5e8da2032482501ed2bb0c1b173f050b958a4782331592` |
 | patched-borg-c | `9fa82cba8a8fb65df8ef7046fffcb59786352a904cabae0ecf884124b2cd5bea` |
 
-| Tested C recorder M1 build (Linux x86-64, Debian GCC 14.2.0) | Executable SHA-256 |
+| C recorder M1 qualification and mismatch control (Linux x86-64, Debian GCC 14.2.0) | Executable SHA-256 |
 | --- | --- |
 | patched-borg-c with toolkit terminal recording hooks | `ef50be2475b1a6a61157aed2799ac645d18d5561e19a7c1da6b0f8f636568639` |
 | patched-borg-c observer-only control | `ed2ce3c1f63e52ad02894f3b3afa098c5b0926e3d5fa31da8bbd4e71ffeccac0` |
 
-| Tested Rust build (Linux x86-64, Debian GCC 14.2.0, Rust 1.100.1) | Executable SHA-256 |
+| Rust runner M1 implementation build (Linux x86-64, Debian GCC 14.2.0, Rust 1.100.1) | Executable SHA-256 |
 | --- | --- |
 | borg-rs with `borgh` fresh-run harness | `5720466c0ae5e50b379a0fbdf6719661bf6309f35cc836779acf45d2c7656bcb` |

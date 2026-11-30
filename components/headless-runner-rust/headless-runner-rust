@@ -277,11 +277,15 @@ def run(args):
         "XDG_CACHE_HOME": str(scratch / "cache"), "XDG_CONFIG_HOME": str(scratch / "config"),
         "XDG_DATA_HOME": str(scratch / "data"), "XDG_STATE_HOME": str(scratch / "state"),
         "PYTHONDONTWRITEBYTECODE": "1", "GIT_ALLOW_PROTOCOL": "",
+        "RUNNER_PYTHON": sys.executable,
         "BORG_IMPL": "rust", "ANGBAND_BIN": str(binary), "BORGH_DATA_ROOT": str(data),
         "RUN_TIMEOUT_SECONDS": str(args.timeout), "STALL_TIMEOUT_SECONDS": str(args.stall_timeout),
     }
+    # The upstream Bash harness invokes python3 by name. Bind only that
+    # command to the current interpreter and keep system PATH for other tools.
     command = [
-        "bash", str(harness), str(native), str(args.seed), "0", "0", str(args.turn_cap),
+        "bash", "-c", 'python3() { "$RUNNER_PYTHON" "$@"; }; export -f python3; exec bash "$@"',
+        TOOL, str(harness), str(native), str(args.seed), "0", "0", str(args.turn_cap),
         "-", "--", "-exact-turns", "-states", str(native / "states.log"),
     ]
     artifacts = {
@@ -342,6 +346,10 @@ def run(args):
 
 
 def main():
+    if sys.version_info < (3, 12):
+        print(f"{TOOL}: requires Python 3.12 or newer (found {platform.python_version()})",
+              file=sys.stderr)
+        return 2
     if sys.argv[1:2] == ["prepare"]:
         parser = argparse.ArgumentParser(prog=f"{TOOL} prepare", description="Build the pinned local borg-rs sources")
         parser.add_argument("--source", type=Path, required=True, help="borg-rs Git checkout including its Angband tree")
