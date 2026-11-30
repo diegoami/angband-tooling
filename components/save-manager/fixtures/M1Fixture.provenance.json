@@ -1,0 +1,13 @@
+{
+  "schema": "angband-tooling/save-provenance/v1",
+  "sha256": "e34d4e58658fb3110c8b486edffd7963aeecb2313e419a10de9c0827616a92bb",
+  "engine": {
+    "id": "angband",
+    "revision": "c14fa18b0c94c29904ce834f243a5d2af1152935"
+  },
+  "borg": {
+    "id": "original-c-borg",
+    "revision": "c14fa18b0c94c29904ce834f243a5d2af1152935"
+  },
+  "executable_sha256": "363852f910691f64a9a33e9319bb4c971d5b68e087856e9e6af57e7ba6ee37e3"
+}

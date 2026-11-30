@@ -62,3 +62,6 @@ carry partial observations. Individual measurements can be null or absent.
 Target-specific fields are additive in v1. Consumers should allow unfamiliar
 fields and use the tool, target, and operation to determine which evidence is
 available. Existing borg-rs M1 specimens and build receipts remain valid.
+
+Save Manager has its own offline backup receipt and provenance sidecar.
+[Save Manager schemas](save-backup-v1.md)
