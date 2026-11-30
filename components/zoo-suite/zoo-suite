@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Run the pinned Zoo native C pilot and retain its evidence."""
+
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+
+TOOLKIT = Path(__file__).resolve().parents[2]
+C_RUNNER = TOOLKIT / "components/headless-runner-c/headless-runner-c"
+REPORTER = TOOLKIT / "components/zoo-report/zoo-report"
+SPECIMENS = {
+    "original-c-borg": "c14fa18b0c94c29904ce834f243a5d2af1152935",
+    "patched-borg-c": "cc4c3e43aa0a863ad2fc4adab8f930277d181900",
+}
+SEEDS = (42, 43)
+TURN_CAP = 1000
+WALL_LIMIT = 30
+STALL_LIMIT = 10
+
+
+def invoke(command, cwd, log_path):
+    with log_path.open("w", encoding="utf-8") as log:
+        try:
+            return subprocess.run(
+                [sys.executable, "-B", *command], cwd=cwd,
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            ).returncode
+        except OSError as exc:
+            print(exc, file=log)
+            return 1
+
+
+def save_receipt(artifacts, receipt):
+    path = artifacts / "suite.json"
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def run_suite(output):
+    output.mkdir(parents=True, exist_ok=False)
+    artifacts = output / "artifacts"
+    runs = artifacts / "runs"
+    specimens = artifacts / "specimens"
+    logs = artifacts / "logs"
+    for path in (runs, specimens, logs):
+        path.mkdir(parents=True)
+
+    receipt = {
+        "schema": "angband-tooling/zoo-suite/v1",
+        "suite": "native-c-pilot-v1",
+        "operation": "fresh_run",
+        "seeds": SEEDS,
+        "limits": {
+            "unit": "absolute engine ticks", "turn_cap": TURN_CAP,
+            "wall_limit_seconds": WALL_LIMIT, "stall_limit_seconds": STALL_LIMIT,
+        },
+        "specimens": {borg: {"revision": revision} for borg, revision in SPECIMENS.items()},
+        "cells": [{"borg": borg, "seed": seed, "status": "planned"}
+                  for borg in SPECIMENS for seed in SEEDS],
+    }
+    save_receipt(artifacts, receipt)
+
+    for borg, revision in SPECIMENS.items():
+        build = output / "builds" / borg
+        specimen = specimens / f"{borg}.json"
+        log = logs / f"prepare-{borg}.log"
+        status = invoke([C_RUNNER, "prepare", "--borg", borg, "--revision", revision,
+                         "--build", build, "--specimen", specimen], output, log)
+        for name in ("build.json", "configure.log", "build.log"):
+            if (build / name).is_file():
+                shutil.copyfile(build / name, logs / f"{borg}-{name}")
+        receipt["specimens"][borg].update(prepare_exit_code=status,
+                                          log=str(log.relative_to(artifacts)))
+        if status == 0:
+            receipt["specimens"][borg]["specimen"] = str(specimen.relative_to(artifacts))
+        save_receipt(artifacts, receipt)
+
+    for cell in receipt["cells"]:
+        borg, seed = cell["borg"], cell["seed"]
+        if receipt["specimens"][borg]["prepare_exit_code"] != 0:
+            cell.update(status="not_run", reason="specimen preparation failed")
+        else:
+            destination = runs / borg / f"seed-{seed}"
+            log = logs / f"{borg}-seed-{seed}.log"
+            status = invoke([C_RUNNER, "--borg", borg, "--specimen", specimens / f"{borg}.json",
+                             "--seed", str(seed), "--turn-cap", str(TURN_CAP),
+                             "--timeout", str(WALL_LIMIT), "--stall-timeout", str(STALL_LIMIT),
+                             "--output-dir", destination], output, log)
+            attempts = sorted(str(path.relative_to(artifacts))
+                              for path in destination.glob("attempt-*") if path.is_dir())
+            cell.update(status="attempted" if attempts else "not_run", runner_exit_code=status,
+                        attempts=attempts, log=str(log.relative_to(artifacts)))
+            if not attempts:
+                cell["reason"] = "runner created no attempt directory"
+        save_receipt(artifacts, receipt)
+
+    report = artifacts / "report.md"
+    report_status = invoke([REPORTER, runs, "--output", report], output, logs / "report.log")
+    receipt["report_exit_code"] = report_status
+    save_receipt(artifacts, receipt)
+    print(f"Zoo suite evidence: {artifacts}")
+    return int(report_status != 0 or any(
+        cell.get("runner_exit_code") != 0 or len(cell.get("attempts", ())) != 1
+        for cell in receipt["cells"]
+    ))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, required=True, help="new external suite directory")
+    output = parser.parse_args().output_dir.resolve()
+    if any((parent / "components/zoo-suite/zoo-suite").is_file()
+           for parent in (output, *output.parents)):
+        parser.error("choose an output directory outside the tooling checkout")
+    try:
+        return run_suite(output)
+    except OSError as exc:
+        print(f"zoo-suite: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
