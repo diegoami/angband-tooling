@@ -39,7 +39,8 @@ The report lists relative paths so you can reconcile every count with its
 input.
 
 The build key uses Borg ID and revision, engine ID and revision, engine tree
-when recorded, and both the build receipt and executable SHA-256. Two receipts
+when recorded, and both the build receipt and executable SHA-256. An omitted,
+null or empty engine tree means the tree is unavailable. Two receipts
 at the same source revisions can represent distinct builds. A manifest with
 a usable recorded outcome and missing build fields contributes to that
 outcome in the **Unassigned** row, with the reason in its attempt record.
@@ -56,8 +57,9 @@ the separately recorded last observed engine tick, and Borg decisions.
 An em dash marks an unavailable field. The reporter uses the manifest
 alone and never infers a cap outcome from a tick or decision count.
 
-M1 reads `angband-tooling/run/v1` manifests from `headless-runner-c`
-(`fresh_run` and `record`) and `headless-runner-rust` (`fresh_run`).
+M1 reads `fresh_run` manifests in `angband-tooling/run/v1` from
+`headless-runner-c` and `headless-runner-rust`. C `record` attempts
+appear in the **Unsupported** count.
 See the [compatibility table](../../docs/compatibility.md) for the
 producer revisions exercised on real outputs. Neo and legacy JSONL need
 separate format qualification. Seed-suite launching and paired comparisons
@@ -87,7 +89,8 @@ and both count, even though their recorded final ticks are equal.
 
 Unreadable and unsupported counts are zero for this fixture. The test also
 exercises missing, malformed and unsupported manifests and a recorded death
-with incomplete build identity.
+with incomplete build identity. The **Verify offline reports** pull-request
+workflow runs the same test and checks the exact counts through the public CLI.
 
 ## Runner output qualification
 

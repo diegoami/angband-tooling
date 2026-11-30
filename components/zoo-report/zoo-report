@@ -15,10 +15,7 @@ from typing import Optional
 
 MANIFEST = "manifest.json"
 SCHEMA = "angband-tooling/run/v1"
-OPERATIONS = {
-    "headless-runner-c": {"fresh_run", "record"},
-    "headless-runner-rust": {"fresh_run"},
-}
+PRODUCERS = {"headless-runner-c", "headless-runner-rust"}
 OUTCOMES = ("death", "turn_cap", "completion", "stalled", "wall_timeout", "harness_failure")
 PROBLEMS = ("Incomplete", "Unreadable", "Unsupported")
 CHECKOUT_ENTRY = "components/zoo-report/zoo-report"
@@ -108,13 +105,13 @@ def read_attempt(path):
     attempt.producer = " ".join(filter(None, [producer, string(tool.get("version"))]))
     attempt.operation = string(record.get("operation"))
     schema = string(record.get("schema"))
-    if schema != SCHEMA or attempt.operation not in OPERATIONS.get(producer, ()):
+    if schema != SCHEMA or producer not in PRODUCERS or attempt.operation != "fresh_run":
         attempt.problem = "Unsupported"
         attempt.notes.append(f"manifest schema {schema or 'missing'}, producer or operation outside M1")
         return attempt
 
     borg, engine, build = (fields(record.get(key)) for key in ("borg", "engine", "build"))
-    tree = string(engine.get("tree"))
+    tree = engine.get("tree")
     binary = string(build.get("binary_sha256"))
     receipt = string(build.get("receipt_sha256"))
     borg_id, borg_revision = string(borg.get("id")), string(borg.get("revision"))
@@ -122,9 +119,9 @@ def read_attempt(path):
     if (borg_id and engine_id
             and all(re.fullmatch(r"[0-9a-fA-F]{40}", rev) for rev in (borg_revision, engine_revision))
             and all(re.fullmatch(r"[0-9a-fA-F]{64}", digest) for digest in (receipt, binary))
-            and ("tree" not in engine or re.fullmatch(r"[0-9a-fA-F]{40}", tree))):
+            and (tree in (None, "") or re.fullmatch(r"[0-9a-fA-F]{40}", string(tree)))):
         attempt.build = Build(borg_id, borg_revision.lower(), engine_id, engine_revision.lower(),
-                              tree.lower(), receipt.lower(), binary.lower())
+                              (tree or "").lower(), receipt.lower(), binary.lower())
     else:
         attempt.notes.append("exact build identity missing or invalid")
 
@@ -219,6 +216,8 @@ def write_report(path, content):
                 stream.write(line + "\n")
         # Publish a complete file without overwriting a concurrent writer.
         os.link(temporary, path)
+    except FileExistsError as exc:
+        raise ValueError(f"Output already exists: {path}. Choose a new path") from exc
     finally:
         if temporary is not None:
             temporary.unlink()
