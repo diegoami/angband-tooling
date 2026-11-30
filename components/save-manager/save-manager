@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Offline backup and restore for native Angband saves."""
+# Staged save copying adapted from patched-borg-c tools/borg-saves.py.
+# See ATTRIBUTION.md and GPL-2.0.txt.
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import struct
+import sys
+import tempfile
+
+VERSION = "0.1.0"
+MAGIC = b"SaveVNLA"
+BLOCK = struct.Struct("<16sIII")
+FORMAT = "angband/native-vnla"
+RECEIPT_SCHEMA = "angband-tooling/save-backup/v1"
+PROVENANCE_SCHEMA = "angband-tooling/save-provenance/v1"
+SHA256 = re.compile(r"[0-9a-f]{64}")
+REVISION = re.compile(r"[0-9a-f]{40}")
+
+
+@contextmanager
+def regular_file(path):
+    # Avoid following a final symlink or blocking on a FIFO substituted for a file.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError(f"{path}: expected a regular file")
+        yield stream
+
+
+def file_state(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def check_unchanged(path, stream, before):
+    if (file_state(os.fstat(stream.fileno())) != file_state(before)
+            or file_state(path.lstat()) != file_state(before)):
+        raise ValueError(f"{path}: input changed during the operation, retry when it is idle")
+
+
+def native_format(stream, size):
+    """Recognize the VNLA container and check block boundaries."""
+    stream.seek(0)
+    if stream.read(len(MAGIC)) != MAGIC or size <= len(MAGIC):
+        return False
+    while stream.tell() < size:
+        header = stream.read(BLOCK.size)
+        if len(header) != BLOCK.size:
+            return False
+        name, _, length, _ = BLOCK.unpack(header)
+        if not name[0] or name[-1] != 0:
+            return False
+        end = stream.tell() + ((length + 3) & ~3)
+        if end > size:
+            return False
+        stream.seek(end)
+    return True
+
+
+def require_native(stream, size, path):
+    if not native_format(stream, size):
+        raise ValueError(f"{path}: expected a complete native Angband SaveVNLA container")
+
+
+def digest(stream):
+    stream.seek(0)
+    return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def read_object(path):
+    with regular_file(path) as stream:
+        value = json.load(stream)
+    if not isinstance(value, dict):
+        raise ValueError(f"{path}: expected a JSON object")
+    return value
+
+
+def unknown_provenance(status):
+    return {"status": status, "engine": "unknown", "borg": "unknown"}
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def provenance(path, save_hash):
+    try:
+        evidence = read_object(path)
+    except FileNotFoundError:
+        return unknown_provenance("missing")
+    except (OSError, ValueError):
+        return unknown_provenance("invalid")
+
+    if (evidence.get("schema") != PROVENANCE_SCHEMA
+            or not matches(SHA256, evidence.get("sha256"))):
+        return unknown_provenance("invalid")
+    if evidence["sha256"] != save_hash:
+        return unknown_provenance("hash_mismatch")
+
+    result = unknown_provenance("hash_matched_sidecar")
+    for role in ("engine", "borg"):
+        identity = evidence.get(role)
+        if identity is None:
+            continue
+        if (not isinstance(identity, dict)
+                or not isinstance(identity.get("id"), str)
+                or not identity["id"].strip()
+                or not matches(REVISION, identity.get("revision"))):
+            return unknown_provenance("invalid")
+        result[role] = {"id": identity["id"], "revision": identity["revision"]}
+
+    if "executable_sha256" in evidence:
+        if not matches(SHA256, evidence["executable_sha256"]):
+            return unknown_provenance("invalid")
+        result["executable_sha256"] = evidence["executable_sha256"]
+    return result
+
+
+def sidecar(path):
+    return path.with_name(path.name + ".provenance.json")
+
+
+def list_saves(directory):
+    saves = []
+    for path in sorted(directory.iterdir()):
+        if not stat.S_ISREG(path.lstat().st_mode):
+            continue
+        with regular_file(path) as stream:
+            before = os.fstat(stream.fileno())
+            if not native_format(stream, before.st_size):
+                continue
+            metadata = sidecar(path)
+            identity = (provenance(metadata, digest(stream)) if os.path.lexists(metadata)
+                        else unknown_provenance("missing"))
+            check_unchanged(path, stream, before)
+        saves.append({"path": str(path), "format": FORMAT, "bytes": before.st_size,
+                      "provenance": identity})
+    return saves
+
+
+def staged_copy(source, directory, expected):
+    """Copy, sync and verify before any destination becomes visible."""
+    source.seek(0)
+    fd, name = tempfile.mkstemp(prefix=".save-manager-", dir=directory)
+    path = Path(name)
+    try:
+        with os.fdopen(fd, "w+b") as output:
+            shutil.copyfileobj(source, output)
+            output.flush()
+            os.fsync(output.fileno())
+            actual = digest(output)
+            if actual != expected:
+                raise ValueError(f"SHA-256 mismatch: expected {expected}, got {actual}")
+        return path
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def backup(source, root):
+    with regular_file(source) as stream:
+        before = os.fstat(stream.fileno())
+        require_native(stream, before.st_size, source)
+        expected = digest(stream)
+        identity = provenance(sidecar(source), expected)
+        root.mkdir(parents=True, exist_ok=True)
+        bundle = Path(tempfile.mkdtemp(prefix="backup-", dir=root))
+        try:
+            staged = staged_copy(stream, bundle, expected)
+            check_unchanged(source, stream, before)
+            staged.rename(bundle / "save")
+            manifest = {
+                "schema": RECEIPT_SCHEMA,
+                "tool": {"id": "save-manager", "version": VERSION},
+                "operation": "backup",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "source_name": source.name,
+                "format": FORMAT,
+                "bytes": before.st_size,
+                "sha256": expected,
+                "provenance": identity,
+            }
+            with (bundle / ".manifest.json").open("x", encoding="utf-8") as output:
+                json.dump(manifest, output, indent=2)
+                output.write("\n")
+                output.flush()
+                os.fsync(output.fileno())
+            (bundle / ".manifest.json").rename(bundle / "manifest.json")
+        except BaseException:
+            shutil.rmtree(bundle)
+            raise
+    return {"backup": str(bundle), **manifest}
+
+
+def read_receipt(bundle):
+    path = bundle / "manifest.json"
+    manifest = read_object(path)
+    size = manifest.get("bytes")
+    if (manifest.get("schema") != RECEIPT_SCHEMA
+            or manifest.get("format") != FORMAT
+            or type(size) is not int or size <= 0
+            or not matches(SHA256, manifest.get("sha256"))):
+        raise ValueError(f"{path}: invalid or unsupported save-backup receipt")
+    return manifest
+
+
+def check_backup(stream, path, manifest):
+    before = os.fstat(stream.fileno())
+    expected = manifest["sha256"]
+    actual = digest(stream)
+    if actual != expected:
+        raise ValueError(f"{path}: SHA-256 mismatch: expected {expected}, got {actual}")
+    if before.st_size != manifest["bytes"]:
+        raise ValueError(f"{path}: size differs from the backup receipt")
+    require_native(stream, before.st_size, path)
+    check_unchanged(path, stream, before)
+    return before
+
+
+def verify(bundle):
+    manifest = read_receipt(bundle)
+    path = bundle / "save"
+    with regular_file(path) as stream:
+        check_backup(stream, path, manifest)
+    return {**manifest, "backup": str(bundle), "verified": True}
+
+
+def restore(bundle, destination):
+    if os.path.lexists(destination):
+        raise FileExistsError(f"restore destination already exists: {destination}")
+    manifest = read_receipt(bundle)
+    path = bundle / "save"
+    with regular_file(path) as stream:
+        before = check_backup(stream, path, manifest)
+        staged = staged_copy(stream, destination.parent, manifest["sha256"])
+        try:
+            check_unchanged(path, stream, before)
+            # Link the verified temporary copy, not the backup. The link fails
+            # if another process creates the destination after the above check.
+            try:
+                os.link(staged, destination)
+            except FileExistsError:
+                raise FileExistsError(f"restore destination already exists: {destination}") from None
+        finally:
+            staged.unlink(missing_ok=True)
+    return {"restored": str(destination), "sha256": manifest["sha256"],
+            "provenance": manifest.get("provenance", unknown_provenance("missing"))}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=VERSION)
+    commands = parser.add_subparsers(dest="command", required=True)
+    listing = commands.add_parser("list", help="list recognized saves directly inside a directory")
+    listing.add_argument("directory", type=Path)
+    backing = commands.add_parser("backup", help="make a new backup bundle in an external directory")
+    backing.add_argument("save", type=Path)
+    backing.add_argument("--output-dir", required=True, type=Path)
+    checking = commands.add_parser("verify", help="check the backup against its receipt")
+    checking.add_argument("backup", type=Path)
+    restoring = commands.add_parser("restore", help="write a verified playable copy to a new path")
+    restoring.add_argument("backup", type=Path)
+    restoring.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.command == "list":
+            result = list_saves(args.directory)
+        elif args.command == "backup":
+            result = backup(args.save, args.output_dir)
+        elif args.command == "verify":
+            result = verify(args.backup)
+        else:
+            result = restore(args.backup, args.destination)
+    except (OSError, ValueError) as exc:
+        print(f"save-manager: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
