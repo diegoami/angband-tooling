@@ -13,7 +13,8 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | Fresh run | Either C Borg at other revisions | Corresponding Angband revision | Native frontend or observer to qualify | Untested |
 | Fresh run | borg-rs `d75e17a5ae743114c9b745934d36721800216f45` | Angband in borg-rs `5e6cd07565d145d8d5044d4c31536318ba38f785`, tree `3ea7a65540064ba31fca43b12aee1b0d070b8f7f` | Native `borgh` frontend, Rust measurement overlay, `-exact-turns`, specimen v1 | Verified on the Rust executable below. Seed 42, tick 1 to 1,000, 131 Borg decisions, 261 keys and exit 0. Prepared offline and run from an unrelated directory with a read-only toolkit. [Reproduction](../components/headless-runner-rust/README.md) |
 | Fresh run | borg-reborn-rs selector | Angband / borg-rs specimen above | Specimen declares borg-rs | Unsupported combination. Selector conflict exits 2 before launch or output creation. |
-| Fresh run | borg-reborn-rs, pin pending | Pin pending | Its own Rust and native Angband harness | Untested |
+| Fresh run | borg-reborn-rs `c75c62e6f7dc5275136cfbfb9799795eacf4baec`, core `reborn` | Upstream Angband `574b618c3bfec595f3503a58f8e488b1c4ae3a46` with Reborn's integration tree `061ad3b43f0c8766b426e4fd37cb384be575eb52` from the same Reborn commit | Reborn's `borgh` frontend, `exact` harness flag, `reborn-default.txt` profile, specimen v1 | Verified on the Reborn executable below. Seed 42, tick 1 to the absolute cap of 1,000, 101 player turns, 110 Borg decisions, 291 keys and exit 0. Prepared offline and run from an unrelated directory with a read-only toolkit. [Reproduction](../components/headless-runner-rust/README.md#borg-reborn-rs-specimen-m2) |
+| Fresh run | borg-rs selector | Angband / borg-reborn-rs specimen above | Specimen declares borg-reborn-rs | Unsupported combination. Selector conflict exits 2 before launch or output creation. |
 | Fresh run | Original Neo Borg and Mandos, pins pending | Pins pending | Matching Neo headless host and API | Untested |
 | Offline death report | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | C runner 0.3.1 run v1 manifest and optional native observer result | Verified for an observed natural death, a missing cause, and non-death controls. Read-only inputs and external Markdown output. [Reproduction and fixture provenance](../components/death-report/README.md#verify-the-milestone) |
 | Named-save resume | Each C Borg at its fresh-run pin | Corresponding Angband revision | Save and resume hooks | Untested |
@@ -53,3 +54,7 @@ fetching disabled. The run manifest records the hash of the actual executable.
 | Rust runner M1 implementation build (Linux x86-64, Debian GCC 14.2.0, Rust 1.100.1) | Executable SHA-256 |
 | --- | --- |
 | borg-rs with `borgh` fresh-run harness | `5720466c0ae5e50b379a0fbdf6719661bf6309f35cc836779acf45d2c7656bcb` |
+
+| Rust runner M2 Reborn build (Linux x86-64, Debian GCC 14.2.0, Rust 1.100.1, CMake 4.4.5) | Executable SHA-256 |
+| --- | --- |
+| borg-reborn-rs with its `reborn` core and `borgh` fresh-run harness | `c738afb9db63dbe4aa47d9fd3b2a1f3212b620c925a489f969fa69ae4d210594` |
