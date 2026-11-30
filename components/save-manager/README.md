@@ -14,8 +14,15 @@ save-manager restore /external/backups/backup-XXXXXXXX /external/play/CharacterC
 All commands print JSON. Use the `backup` path returned by the backup command
 as the input to verify and restore. `list` scans direct regular files by
 the `SaveVNLA` header and block boundaries. File extensions are optional.
+Unreadable or changing entries are skipped with a warning on stderr.
 Close the game before backing up a save. Save Manager opens source and
-backup data read-only. Errors print to stderr and exit 2.
+backup data read-only. Backup payloads and restored files are created with
+mode `0600` before the umask.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Success. A listing may include warnings on stderr. |
+| `2` | Invalid arguments, unsupported Python version, or an operation error. An occupied restore destination is preserved. |
 
 ## Storage and provenance
 
@@ -24,7 +31,7 @@ backup data read-only. Errors print to stderr and exit 2.
   The tool has no environment or config override and performs local writes only.
 - Each backup creates a unique `backup-*` directory holding `save` and
   `manifest.json`. The receipt declares the tool version, format, source
-  filename, size, SHA-256, and provenance. The receipt is written last.
+  filename, size, SHA-256, provenance, and artifact path. The receipt is written last.
   Move the entire bundle to relocate it. A forcibly interrupted backup can
   leave an incomplete bundle without a receipt. A retry creates a new bundle.
 - Restore verifies the receipt and stages a checked copy in the destination
@@ -38,11 +45,17 @@ backup data read-only. Errors print to stderr and exit 2.
   Use schema `angband-tooling/save-provenance/v1`, the save's `sha256`, and
   optional `engine` and `borg` objects with `id` and a full Git `revision`.
   `executable_sha256` is optional. See the [fixture sidecar](fixtures/M1Fixture.provenance.json).
-  A matching hash binds supplied metadata to the bytes. Missing, invalid, or
-  stale evidence leaves the respective identity unknown. The native format
+  A matching hash binds supplied metadata to the bytes. A missing, invalid,
+  or stale sidecar leaves both identities unknown. Within a matching sidecar,
+  a missing or invalid role leaves that role unknown. The native format
   identifies the variant but carries no exact engine or Borg revision.
   Backup retains the provenance and restore reports it in JSON. A later
   listing of the restored file needs its own matching sidecar.
+
+Save Manager trusts the local receipt. `verify` reports
+`verification_scope: "save_content"`. Both `verify` and `restore` report
+`receipt_authenticated: false`, so build identities should be treated as
+claims supplied by the receipt. [Receipt and sidecar schemas](../../docs/save-backup-v1.md)
 
 SHA-256 detects changes relative to the receipt. Loadability depends on the
 game, data, and save contents. The CLI recognizes the container framing.
@@ -58,6 +71,7 @@ also run directly without tracing.
 
 ```sh
 toolkit=$PWD
+python3 -B "$toolkit/components/save-manager/test_save_manager.py"
 work=$(mktemp -d /tmp/save-manager-m1.XXXXXXXX)
 mkdir "$work/toolkit-readonly" "$work/offline"
 cp -R "$toolkit/components/save-manager" "$work/toolkit-readonly/"

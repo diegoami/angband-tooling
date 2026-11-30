@@ -17,7 +17,7 @@ import struct
 import sys
 import tempfile
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 MAGIC = b"SaveVNLA"
 BLOCK = struct.Struct("<16sIII")
 FORMAT = "angband/native-vnla"
@@ -115,12 +115,10 @@ def provenance(path, save_hash):
                 or not isinstance(identity.get("id"), str)
                 or not identity["id"].strip()
                 or not matches(REVISION, identity.get("revision"))):
-            return unknown_provenance("invalid")
+            continue
         result[role] = {"id": identity["id"], "revision": identity["revision"]}
 
-    if "executable_sha256" in evidence:
-        if not matches(SHA256, evidence["executable_sha256"]):
-            return unknown_provenance("invalid")
+    if matches(SHA256, evidence.get("executable_sha256")):
         result["executable_sha256"] = evidence["executable_sha256"]
     return result
 
@@ -132,16 +130,20 @@ def sidecar(path):
 def list_saves(directory):
     saves = []
     for path in sorted(directory.iterdir()):
-        if not stat.S_ISREG(path.lstat().st_mode):
-            continue
-        with regular_file(path) as stream:
-            before = os.fstat(stream.fileno())
-            if not native_format(stream, before.st_size):
+        try:
+            if not stat.S_ISREG(path.lstat().st_mode):
                 continue
-            metadata = sidecar(path)
-            identity = (provenance(metadata, digest(stream)) if os.path.lexists(metadata)
-                        else unknown_provenance("missing"))
-            check_unchanged(path, stream, before)
+            with regular_file(path) as stream:
+                before = os.fstat(stream.fileno())
+                if not native_format(stream, before.st_size):
+                    continue
+                metadata = sidecar(path)
+                identity = (provenance(metadata, digest(stream)) if os.path.lexists(metadata)
+                            else unknown_provenance("missing"))
+                check_unchanged(path, stream, before)
+        except (OSError, ValueError) as exc:
+            print(f"save-manager: skipping {path}: {exc}", file=sys.stderr)
+            continue
         saves.append({"path": str(path), "format": FORMAT, "bytes": before.st_size,
                       "provenance": identity})
     return saves
@@ -187,6 +189,7 @@ def backup(source, root):
                 "format": FORMAT,
                 "bytes": before.st_size,
                 "sha256": expected,
+                "artifacts": {"save": "save"},
                 "provenance": identity,
             }
             with (bundle / ".manifest.json").open("x", encoding="utf-8") as output:
@@ -208,7 +211,8 @@ def read_receipt(bundle):
     if (manifest.get("schema") != RECEIPT_SCHEMA
             or manifest.get("format") != FORMAT
             or type(size) is not int or size <= 0
-            or not matches(SHA256, manifest.get("sha256"))):
+            or not matches(SHA256, manifest.get("sha256"))
+            or manifest.get("artifacts", {"save": "save"}) != {"save": "save"}):
         raise ValueError(f"{path}: invalid or unsupported save-backup receipt")
     return manifest
 
@@ -231,17 +235,23 @@ def verify(bundle):
     path = bundle / "save"
     with regular_file(path) as stream:
         check_backup(stream, path, manifest)
-    return {**manifest, "backup": str(bundle), "verified": True}
+    return {**manifest, "backup": str(bundle), "verified": True,
+            "verification_scope": "save_content", "receipt_authenticated": False}
 
 
 def restore(bundle, destination):
     if os.path.lexists(destination):
         raise FileExistsError(f"restore destination already exists: {destination}")
+    if not destination.parent.is_dir():
+        raise ValueError(f"restore destination parent is not an existing directory: {destination.parent}")
     manifest = read_receipt(bundle)
     path = bundle / "save"
     with regular_file(path) as stream:
         before = check_backup(stream, path, manifest)
-        staged = staged_copy(stream, destination.parent, manifest["sha256"])
+        try:
+            staged = staged_copy(stream, destination.parent, manifest["sha256"])
+        except OSError as exc:
+            raise OSError(f"cannot stage restore to {destination}: {exc.strerror}") from None
         try:
             check_unchanged(path, stream, before)
             # Link the verified temporary copy, not the backup. The link fails
@@ -250,13 +260,19 @@ def restore(bundle, destination):
                 os.link(staged, destination)
             except FileExistsError:
                 raise FileExistsError(f"restore destination already exists: {destination}") from None
+            except OSError as exc:
+                raise OSError(f"cannot publish restore to {destination}: {exc.strerror}") from None
         finally:
             staged.unlink(missing_ok=True)
     return {"restored": str(destination), "sha256": manifest["sha256"],
+            "receipt_authenticated": False,
             "provenance": manifest.get("provenance", unknown_provenance("missing"))}
 
 
 def main():
+    if sys.version_info < (3, 11):
+        print("save-manager: Python 3.11 or later is required", file=sys.stderr)
+        return 2
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=VERSION)
     commands = parser.add_subparsers(dest="command", required=True)
