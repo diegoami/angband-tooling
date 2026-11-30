@@ -10,6 +10,7 @@ with `--borg` and a local, pinned build with `--specimen`.
 | [death-report](components/death-report/README.md) | Offline Markdown reports from C runner natural deaths |
 | [Legacy C frame viewer](components/legacy-c-frame-viewer/README.md) | Offline terminal frames from retained C recordings |
 | [headless-runner-rust](components/headless-runner-rust/README.md) | Seeded fresh runs with pinned borg-rs and borg-reborn-rs |
+| [zoo-report](components/zoo-report/README.md) | Offline attempt counts by Borg and exact build from C and Rust runner manifests |
 | headless-runner-neo | Planned for the original Neo Borg and Mandos |
 
 The [compatibility table](docs/compatibility.md) tracks evidence by operation,
