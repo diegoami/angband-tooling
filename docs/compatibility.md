@@ -4,30 +4,31 @@ Rows apply to the exact operation, implementation, revision and input or hooks.
 C specimens combine the engine and Borg at one source commit. The patched-borg-c
 build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 
-| Operation | Borg and revision | Engine and revision | Format or hooks | Status and evidence |
-| --- | --- | --- | --- | --- |
-| Fresh run | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | Native test frontend and bundled observer, specimen v1 | Verified with the [default selector](../components/headless-runner-c/README.md#example-1--vanilla-angband). Seed 42, tick 1 to 1,000, 131 Borg decisions and exit 0. |
-| Fresh run | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Native test frontend and bundled observer, specimen v1 | Verified for the [seeded run](../components/headless-runner-c/README.md#example-2--patched-borg-c). Seed 42, tick 1 to 1,000, 131 Borg decisions and exit 0. |
-| Fresh run | Original C Borg selector | Angband / patched-borg-c specimen above | Specimen declares patched-borg-c | Unsupported combination. Selector conflict exits 2 before engine launch or output creation. |
-| Fresh run | patched-borg-c selector | Upstream Angband / original C Borg specimen above | Specimen declares original C Borg | Unsupported combination. Selector conflict exits 2 before engine launch or output creation. |
-| Fresh run | Either C Borg at other revisions | Corresponding Angband revision | Native frontend or observer to qualify | Untested |
-| Fresh run | borg-rs `d75e17a5ae743114c9b745934d36721800216f45` | Angband in borg-rs `5e6cd07565d145d8d5044d4c31536318ba38f785`, tree `3ea7a65540064ba31fca43b12aee1b0d070b8f7f` | Native `borgh` frontend, Rust measurement overlay, `-exact-turns`, specimen v1 | Verified on the Rust executable below. Seed 42, tick 1 to 1,000, 131 Borg decisions, 261 keys and exit 0. Prepared offline and run from an unrelated directory with a read-only toolkit. [Reproduction](../components/headless-runner-rust/README.md) |
-| Fresh run | borg-reborn-rs selector | Angband / borg-rs specimen above | Specimen declares borg-rs | Unsupported combination. Selector conflict exits 2 before launch or output creation. |
-| Fresh run | borg-reborn-rs, pin pending | Pin pending | Its own Rust and native Angband harness | Untested |
-| Fresh run | Original Neo Borg and Mandos, pins pending | Pins pending | Matching Neo headless host and API | Untested |
-| Offline death report | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | C runner 0.3.1 run v1 manifest and optional native observer result | Verified for an observed natural death, a missing cause, and non-death controls. Read-only inputs and external Markdown output. [Reproduction and fixture provenance](../components/death-report/README.md#verify-the-milestone) |
-| Offline Zoo statistics | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | C runner 0.4.0 `angband-tooling/run/v1`, `fresh_run` | Verified with 2 real attempts (1 death, 1 tick cap). [Zoo statistics M1 evidence](../components/zoo-report/README.md#runner-output-qualification) |
-| Offline Zoo statistics | borg-rs `d75e17a5ae743114c9b745934d36721800216f45` | Angband in borg-rs `5e6cd07565d145d8d5044d4c31536318ba38f785`, tree `3ea7a65540064ba31fca43b12aee1b0d070b8f7f` | Rust runner 0.1.0 `angband-tooling/run/v1`, `fresh_run` | Verified with 2 real attempts (2 tick caps). [Zoo statistics M1 evidence](../components/zoo-report/README.md#runner-output-qualification) |
-| Offline Zoo statistics | Neo Borgs and historical Zoo producers | Varies by producer | Neo manifests and legacy Zoo JSONL | Outside M1 input support |
-| Named-save resume | Each C Borg at its fresh-run pin | Corresponding Angband revision | Save and resume hooks | Untested |
-| Terminal recording | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) at the same revision | Native test frontend and toolkit terminal hooks via `prepare --record`, plain legacy C JSONL | Verified on the recorder executable below. Seed 42, tick cap 1,000, 131 decisions, 158 frames and exit 0 from an unrelated directory with a read-only toolkit. [Reproduction](../components/headless-runner-c/README.md#c-recorder-milestone-1) |
-| Terminal recording | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) at the same revision | Observer-only build without terminal recording hooks | Unsupported. Exit 2 with a rebuild diagnostic before launch or output creation. |
-| Terminal recording | Other C Borg builds | Corresponding Angband revision | Recording hooks to qualify | Untested |
-| Offline frame dump (`--turn --dump`) | Real game recorded with the patched-borg-c recorder build below | No engine required for viewing | Plain `frames.jsonl` with full frames and deltas | Verified at ticks 1 (town) and 990 (first dungeon level). [Commands and observations](../components/headless-runner-c/README.md#c-recorder-milestone-1) |
-| Offline frame dump (`--turn --dump`) | Toolkit-authored fixture in the legacy native C Borg format | No engine required | Legacy `frames.jsonl` or `frames.jsonl.gz`, one full terminal frame followed by a cell delta | Verified for exact and between-turn seeks from read-only inputs. A delta-first stream is rejected. [Fixture and reproduction](../components/legacy-c-frame-viewer/README.md#milestone-1) |
-| Interactive offline viewing | Legacy native C Borg recordings | No engine required | Terminal frames, colors and optional panels | Untested |
-| Verified replay | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched executable, data, configuration and streams | Untested |
-| Human takeover | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched build, checkpoint/save and interactive frontend | Untested |
+| Operation | Borg and revision | Engine and revision | Format or hooks | Cap unit | Status and evidence |
+| --- | --- | --- | --- | --- | --- |
+| Fresh run | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | Native test frontend and bundled observer, specimen v1 | Absolute engine ticks | Verified with the [default selector](../components/headless-runner-c/README.md#example-1--vanilla-angband). Seed 42, tick 1 to 1,000, 131 Borg decisions and exit 0. |
+| Fresh run | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Native test frontend and bundled observer, specimen v1 | Absolute engine ticks | Verified for the [seeded run](../components/headless-runner-c/README.md#example-2--patched-borg-c). Seed 42, tick 1 to 1,000, 131 Borg decisions and exit 0. |
+| Fresh run | Original C Borg selector | Angband / patched-borg-c specimen above | Specimen declares patched-borg-c | — | Unsupported combination. Selector conflict exits 2 before engine launch or output creation. |
+| Fresh run | patched-borg-c selector | Upstream Angband / original C Borg specimen above | Specimen declares original C Borg | — | Unsupported combination. Selector conflict exits 2 before engine launch or output creation. |
+| Fresh run | Either C Borg at other revisions | Corresponding Angband revision | Native frontend or observer to qualify | — | Untested |
+| Fresh run | borg-rs `d75e17a5ae743114c9b745934d36721800216f45` | Angband in borg-rs `5e6cd07565d145d8d5044d4c31536318ba38f785`, tree `3ea7a65540064ba31fca43b12aee1b0d070b8f7f` | Native `borgh` frontend, Rust measurement overlay, `-exact-turns`, specimen v1 | Absolute engine ticks | Verified on the Rust executable below. Seed 42, tick 1 to 1,000, 131 Borg decisions, 261 keys and exit 0. Prepared offline and run from an unrelated directory with a read-only toolkit. [Reproduction](../components/headless-runner-rust/README.md) |
+| Fresh run | borg-reborn-rs selector | Angband / borg-rs specimen above | Specimen declares borg-rs | — | Unsupported combination. Selector conflict exits 2 before launch or output creation. |
+| Fresh run | borg-reborn-rs `c75c62e6f7dc5275136cfbfb9799795eacf4baec`, core `reborn` | Upstream Angband `574b618c3bfec595f3503a58f8e488b1c4ae3a46` with Reborn's integration tree `061ad3b43f0c8766b426e4fd37cb384be575eb52` from the same Reborn commit | Reborn's `borgh` frontend, `exact` harness flag, `reborn-default.txt` profile, specimen v1 | Absolute engine ticks | Verified on the Reborn executable below. Seed 42, tick 1 to the absolute cap of 1,000, 101 player turns, 110 Borg decisions, 291 keys and exit 0. Prepared offline and run from an unrelated directory with a read-only toolkit. [Reproduction](../components/headless-runner-rust/README.md#borg-reborn-rs-specimen-m2) |
+| Fresh run | borg-rs selector | Angband / borg-reborn-rs specimen above | Specimen declares borg-reborn-rs | — | Unsupported combination. Selector conflict exits 2 before launch or output creation. |
+| Fresh run | Original Neo Borg and Mandos, pins pending | Pins pending | Matching Neo headless host and API | — | Untested |
+| Offline death report | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | C runner 0.3.1 run v1 manifest and optional native observer result | — | Verified for an observed natural death, a missing cause, and non-death controls. Read-only inputs and external Markdown output. [Reproduction and fixture provenance](../components/death-report/README.md#verify-the-milestone) |
+| Offline Zoo statistics | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | C runner 0.4.0 `angband-tooling/run/v1`, `fresh_run` | Absolute engine ticks | Verified with 2 real attempts (1 death, 1 tick cap). [Zoo statistics M1 evidence](../components/zoo-report/README.md#runner-output-qualification) |
+| Offline Zoo statistics | borg-rs `d75e17a5ae743114c9b745934d36721800216f45` | Angband in borg-rs `5e6cd07565d145d8d5044d4c31536318ba38f785`, tree `3ea7a65540064ba31fca43b12aee1b0d070b8f7f` | Rust runner 0.1.0 `angband-tooling/run/v1`, `fresh_run` | Absolute engine ticks | Verified with 2 real attempts (2 tick caps). [Zoo statistics M1 evidence](../components/zoo-report/README.md#runner-output-qualification) |
+| Offline Zoo statistics | Neo Borgs and historical Zoo producers | Varies by producer | Neo manifests and legacy Zoo JSONL | — | Outside M1 input support |
+| Named-save resume | Each C Borg at its fresh-run pin | Corresponding Angband revision | Save and resume hooks | — | Untested |
+| Terminal recording | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) at the same revision | Native test frontend and toolkit terminal hooks via `prepare --record`, plain legacy C JSONL | Absolute engine ticks | Verified on the recorder executable below. Seed 42, tick cap 1,000, 131 decisions, 158 frames and exit 0 from an unrelated directory with a read-only toolkit. [Reproduction](../components/headless-runner-c/README.md#c-recorder-milestone-1) |
+| Terminal recording | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) at the same revision | Observer-only build without terminal recording hooks | — | Unsupported. Exit 2 with a rebuild diagnostic before launch or output creation. |
+| Terminal recording | Other C Borg builds | Corresponding Angband revision | Recording hooks to qualify | — | Untested |
+| Offline frame dump (`--turn --dump`) | Real game recorded with the patched-borg-c recorder build below | No engine required for viewing | Plain `frames.jsonl` with full frames and deltas | — | Verified at ticks 1 (town) and 990 (first dungeon level). [Commands and observations](../components/headless-runner-c/README.md#c-recorder-milestone-1) |
+| Offline frame dump (`--turn --dump`) | Toolkit-authored fixture in the legacy native C Borg format | No engine required | Legacy `frames.jsonl` or `frames.jsonl.gz`, one full terminal frame followed by a cell delta | — | Verified for exact and between-turn seeks from read-only inputs. A delta-first stream is rejected. [Fixture and reproduction](../components/legacy-c-frame-viewer/README.md#milestone-1) |
+| Interactive offline viewing | Legacy native C Borg recordings | No engine required | Terminal frames, colors and optional panels | — | Untested |
+| Verified replay | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched executable, data, configuration and streams | — | Untested |
+| Human takeover | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched build, checkpoint/save and interactive frontend | — | Untested |
 
 The original C Borg and patched-borg-c fresh runs were verified on Linux
 x86-64 with Debian GCC 14.2.0. Their independent review reproduced both runs
@@ -40,8 +41,16 @@ build, exact-tick run and selector rejection on Linux x86-64 with Debian GCC
 12.2.0, Rust 1.100.1 and CMake 3.25.1.
 [Rust runner review at `184c50e`](https://github.com/diegoami/angband-tooling/pull/13#issuecomment-7277006985)
 
+The Reborn implementation build used Linux x86-64, Debian GCC 14.2.0,
+Rust 1.100.1, and CMake 4.4.5. Independent reproduction on Linux x86-64
+with Debian GCC 12.2.0, Rust 1.100.1, and CMake 3.25.1 matched the
+seeded run and both selector checks. The review executable hash was
+`3eceb127932a3434fa2ab12cdcebf79ec654c9c6197cd206cb12cb554d3a6a44`.
+[Reborn review at `7a8e4e48`](https://github.com/diegoami/angband-tooling/pull/14#issuecomment-7287251602)
+
 Each implementation build used its own source checkout with repository
 fetching disabled. The run manifest records the hash of the actual executable.
+[Run manifest reference](run-manifest-v1.md)
 
 | C runner fresh-run qualification build | Executable SHA-256 |
 | --- | --- |
@@ -56,3 +65,7 @@ fetching disabled. The run manifest records the hash of the actual executable.
 | Rust runner M1 implementation build (Linux x86-64, Debian GCC 14.2.0, Rust 1.100.1) | Executable SHA-256 |
 | --- | --- |
 | borg-rs with `borgh` fresh-run harness | `5720466c0ae5e50b379a0fbdf6719661bf6309f35cc836779acf45d2c7656bcb` |
+
+| Rust runner M2 Reborn build (Linux x86-64, Debian GCC 14.2.0, Rust 1.100.1, CMake 4.4.5) | Executable SHA-256 |
+| --- | --- |
+| borg-reborn-rs with its `reborn` core and `borgh` fresh-run harness | `c738afb9db63dbe4aa47d9fd3b2a1f3212b620c925a489f969fa69ae4d210594` |

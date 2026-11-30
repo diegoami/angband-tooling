@@ -1,10 +1,10 @@
 # headless-runner-rust
 
-Run a fresh, seeded Human Warrior game with the pinned **borg-rs** Borg and its
-patched native Angband engine. The specimen uses the original `borgh` headless
-frontend and its existing run and supervision scripts.
+Run a fresh, seeded Human Warrior game with **borg-rs** or
+**borg-reborn-rs**. Each pinned specimen uses its project's native Angband
+engine, `borgh` headless frontend, and existing harness scripts.
 
-## Prepare a specimen
+## borg-rs specimen (M1)
 
 On Linux, install Git, Python 3.12, Bash, GNU coreutils, a C compiler, binutils,
 CMake, Make, the X11 development headers, and a Rust toolchain with Cargo.
@@ -55,7 +55,7 @@ The original source checkout can be moved after preparation.
 [Harness source](https://github.com/diegoami/borg-rs/tree/d75e17a5ae743114c9b745934d36721800216f45/harness)
 · [Engine import provenance](https://github.com/diegoami/borg-rs/blob/d75e17a5ae743114c9b745934d36721800216f45/docs/adoption/c-v15r/README.md)
 
-## Run and verify
+## Run the borg-rs specimen
 
 ```sh
 "$runner" --borg borg-rs --specimen "$work/specimen.json" \
@@ -84,22 +84,89 @@ the executable path and SHA-256, and the supervisor rehashes the executable
 before and after launch. The raw summary, supervisor receipt, key log,
 message log, and native state traces remain under `native/`.
 
-Try the selector mismatch with the same specimen.
+## borg-reborn-rs specimen (M2)
+
+Use the same external `work` and toolkit paths as above. To prepare only
+Reborn, set up those paths and create the unrelated directory without
+building a borg-rs specimen. Reborn uses the same base tools and Rust
+toolchain. It also needs GNU `patch` and the OpenSSL development headers
+(for example `libssl-dev` on Debian). Its headless build disables the X11
+and curses frontends. Use GCC on Linux x86-64. Preparation runs Reborn's
+argument-order probe because the C compiler's evaluation order changes the
+engine's seeded draws. The qualified right-to-left order is recorded in the
+build receipt.
+
+```sh
+reborn_pin=c75c62e6f7dc5275136cfbfb9799795eacf4baec
+git init -q "$work/borg-reborn-rs"
+git -C "$work/borg-reborn-rs" fetch --depth=1 \
+  https://github.com/diegoami/borg-reborn-rs.git "$reborn_pin"
+git -C "$work/borg-reborn-rs" checkout --detach "$reborn_pin"
+GIT_ALLOW_PROTOCOL= CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse \
+  cargo fetch --locked --manifest-path "$work/borg-reborn-rs/Cargo.toml"
+
+cd "$work/unrelated"
+GIT_ALLOW_PROTOCOL= CARGO_NET_OFFLINE=true "$runner" prepare --borg borg-reborn-rs \
+  --source "$work/borg-reborn-rs" --build "$work/reborn-build" \
+  --specimen "$work/reborn.json"
+"$runner" --borg borg-reborn-rs --specimen "$work/reborn.json" \
+  --seed 42 --turn-cap 1000 --output-dir "$work/reborn-runs"
+```
+
+The selected native engine starts with upstream Angband
+`574b618c3bfec595f3503a58f8e488b1c4ae3a46`, tree
+`88b243a5eba440cef82007fd5a2c6477467a95f7`, already imported under
+`engine/angband/`. Reborn's CMake applies its patch series to a build-local
+copy and compiles its own frontend. The specimen records the Reborn
+integration commit and its `engine/` tree
+`061ad3b43f0c8766b426e4fd37cb384be575eb52` in `engine.revision` and
+`engine.tree`. The two `engine.upstream_*` fields identify the upstream
+Angband commit and tree. Preparation checks both trees. The build receipt
+pins the Cargo lockfile and the runner rechecks it before launch.
+[Run manifest reference](../../docs/run-manifest-v1.md)
+
+The export preserves Reborn's workspace layout, including the vendored
+`borg-core` and the local optional recorder crate that Cargo resolves.
+Preparation uses offline Cargo and disables Git transports. Runtime uses
+Reborn's `harness/run.sh` and `harness/supervise.py` with explicit paths.
+The export omits the optional depth-stream and death-export helpers, so the
+harness does not enter the Cemetery workflow.
+[Reborn build and harness](https://github.com/diegoami/borg-reborn-rs/tree/c75c62e6f7dc5275136cfbfb9799795eacf4baec/harness)
+· [Angband import pin](https://github.com/diegoami/borg-reborn-rs/blob/c75c62e6f7dc5275136cfbfb9799795eacf4baec/engine/UPSTREAM)
+
+The runner explicitly selects `BORG_CORE=reborn` and
+`harness/profiles/reborn-default.txt`. The manifest records the core, profile,
+and SHA-256 of the effective parameter table. The harness-generated Borg
+text file has a separate `harness_borg_txt_sha256` digest. The harness records the core
+and input profile in `native/config.txt`, and the selected core records the
+values it used in `native/params.json`. The runner checks that both report the
+pinned profile and keeps the native configuration and decision trace.
+Reborn's `exact` harness flag enforces the same absolute world-tick cap as the
+borg-rs example. Reborn's start tick is the tick on its first logged Borg key.
+The seed-42 qualification run went from tick 1 to 1,000 with 101 player
+turns, 110 Borg decisions, 291 keys, and engine and harness exit 0. The
+borg-rs run reproduced its own M1 counts with the existing specimen.
+
+## Check both selector mismatches
+
+Use the two prepared specimens with the opposite selectors.
 
 ```sh
 "$runner" --borg borg-reborn-rs --specimen "$work/specimen.json" \
-  --seed 42 --turn-cap 1000 --output-dir "$work/mismatch"
+  --seed 42 --turn-cap 1000 --output-dir "$work/mismatch-borg-rs"
+"$runner" --borg borg-rs --specimen "$work/reborn.json" \
+  --seed 42 --turn-cap 1000 --output-dir "$work/mismatch-reborn"
 ```
 
-The mismatch exits 2, names both Borgs, and suggests `--borg borg-rs` before
-launching anything or creating the output directory.
+Each mismatch exits 2, names both Borgs, and suggests the selector for the
+supplied specimen before engine launch or output creation.
 
 For the read-only check, use a disposable toolkit clone made with
 `git clone --no-local` and remove write permissions with `chmod -R a-w`.
 Run from `"$work/unrelated"` with `runner` pointing at the clone's executable.
-You can trace the process tree with `strace -f -e trace=%file,%network` and put
-the trace under `"$work"`.
+Trace the process tree with `strace -f -e trace=%file,%network` and put the
+trace under `"$work"`.
 
-M1 qualifies a fresh seeded borg-rs run at the documented pins. Qualification
-of borg-reborn-rs, named-save resume, terminal recording, verified replay and
-human takeover is separate. The supported frontend is `borgh` on Linux.
+Qualification covers fresh seeded games on Linux with the documented builds
+and cores. Named-save resume, terminal recording, verified replay and human
+takeover have separate qualification criteria.
