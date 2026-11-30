@@ -117,9 +117,13 @@ The selected native engine starts with upstream Angband
 `574b618c3bfec595f3503a58f8e488b1c4ae3a46`, tree
 `88b243a5eba440cef82007fd5a2c6477467a95f7`, already imported under
 `engine/angband/`. Reborn's CMake applies its patch series to a build-local
-copy and compiles its own frontend. The specimen records Reborn's integration
-revision and tree `061ad3b43f0c8766b426e4fd37cb384be575eb52` separately from the
-upstream engine pin.
+copy and compiles its own frontend. The specimen records the Reborn
+integration commit and its `engine/` tree
+`061ad3b43f0c8766b426e4fd37cb384be575eb52` in `engine.revision` and
+`engine.tree`. The two `engine.upstream_*` fields identify the upstream
+Angband commit and tree. Preparation checks both trees. The build receipt
+pins the Cargo lockfile and the runner rechecks it before launch.
+[Run manifest reference](../../docs/run-manifest-v1.md)
 
 The export preserves Reborn's workspace layout, including the vendored
 `borg-core` and the local optional recorder crate that Cargo resolves.
@@ -132,7 +136,8 @@ harness does not enter the Cemetery workflow.
 
 The runner explicitly selects `BORG_CORE=reborn` and
 `harness/profiles/reborn-default.txt`. The manifest records the core, profile,
-and SHA-256 of the effective parameter table. The harness records the core
+and SHA-256 of the effective parameter table. The harness-generated Borg
+text file has a separate `harness_borg_txt_sha256` digest. The harness records the core
 and input profile in `native/config.txt`, and the selected core records the
 values it used in `native/params.json`. The runner checks that both report the
 pinned profile and keeps the native configuration and decision trace.

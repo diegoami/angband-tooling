@@ -80,17 +80,17 @@ TARGETS = {
     ),
     "borg-reborn-rs": Target(
         borg={"id": "borg-reborn-rs", "revision": REBORN_REVISION},
-        engine={"id": "angband", "revision": REBORN_UPSTREAM,
-                "tree": "88b243a5eba440cef82007fd5a2c6477467a95f7",
-                "integration_revision": REBORN_REVISION,
-                "integration_tree": "061ad3b43f0c8766b426e4fd37cb384be575eb52"},
+        engine={"id": "angband", "revision": REBORN_REVISION,
+                "tree": "061ad3b43f0c8766b426e4fd37cb384be575eb52",
+                "upstream_revision": REBORN_UPSTREAM,
+                "upstream_tree": "88b243a5eba440cef82007fd5a2c6477467a95f7"},
         adapter={**ADAPTER, "id": "borg-reborn-rs/borgh",
                  "source": "https://github.com/diegoami/borg-reborn-rs", "revision": REBORN_REVISION},
         build_schema="angband-tooling/borg-reborn-rs-build/v1",
-        engine_source="engine", engine_tree_path="engine/angband",
+        engine_source="engine", engine_tree_path="engine",
         build_source=("engine", "borg-reborn-rs", "borg-core", *CARGO_SOURCE,
                       *REBORN_INPUTS, "harness/arg-order.sh"),
-        runtime_inputs=REBORN_INPUTS, data_dir="engine/game/lib",
+        runtime_inputs=(*REBORN_INPUTS, "Cargo.lock"), data_dir="engine/game/lib",
         cmake_flags=("-DSUPPORT_X11=OFF", "-DSUPPORT_GCU=OFF", "-DBORG_FEATURES="),
         cmake_targets=("angband", "game_lib"), lockfile="source/Cargo.lock",
         core="reborn", profile=REBORN_PROFILE, require_rtl=True,
@@ -153,15 +153,19 @@ def prepare(args):
         CARGO_NET_OFFLINE="true", PYTHONDONTWRITEBYTECODE="1",
         LC_ALL="C.UTF-8", LANG="C.UTF-8",
     )
-    tree = subprocess.run(
-        ["git", "rev-parse", "--verify", f'{borg["revision"]}:{target.engine_tree_path}'],
-        cwd=source, env=env, capture_output=True, text=True,
-    )
-    if tree.returncode or tree.stdout.strip() != engine["tree"]:
-        raise ValueError(
-            f'{source} must contain {args.borg} {borg["revision"]} and the pinned Angband tree. '
-            "Fetch the pinned Borg commit before running prepare"
+    trees = {target.engine_tree_path: engine["tree"]}
+    if "upstream_tree" in engine:
+        trees[f"{target.engine_tree_path}/angband"] = engine["upstream_tree"]
+    for path, expected in trees.items():
+        tree = subprocess.run(
+            ["git", "rev-parse", "--verify", f'{borg["revision"]}:{path}'],
+            cwd=source, env=env, capture_output=True, text=True,
         )
+        if tree.returncode or tree.stdout.strip() != expected:
+            raise ValueError(
+                f'{source} must contain {args.borg} {borg["revision"]} with {path} tree {expected}. '
+                "Fetch the pinned Borg commit before running prepare"
+            )
 
     build.mkdir(parents=True)
     extracted = build / "source"
@@ -176,6 +180,7 @@ def prepare(args):
     # The engine's version script probes Git. Stop it at the exported build
     # so an external results checkout cannot supply the engine's build ID.
     env["GIT_CEILING_DIRECTORIES"] = str(build)
+    # Capture the archived lockfile hash before CMake or Cargo can change it.
     lock_sha = sha256(extracted / "Cargo.lock")
     commands = {
         "configure": [
@@ -279,7 +284,7 @@ def verify_specimen(args, specimen):
     files = receipt.get("files_sha256")
     actual = build_inventory(build, target)
     if files != actual or receipt.get("binary_sha256") != actual[EXECUTABLE]:
-        raise ValueError("Prepared binary, harness or game data changed. Restore the build or prepare a new specimen")
+        raise ValueError("Prepared build inputs changed. Restore the build or prepare a new specimen")
     return build, receipt, digest
 
 
@@ -439,7 +444,8 @@ def run(args):
         manifest.setdefault("outcome", {"harness_exit_code": code})["status"] = "harness_failure"
     config = native / "user/borg.txt"
     if config.is_file():
-        manifest["configuration"]["native_config_sha256"] = sha256(config)
+        config_key = "harness_borg_txt_sha256" if target.profile else "native_config_sha256"
+        manifest["configuration"][config_key] = sha256(config)
     manifest["artifacts"] = {
         name: relative for name, relative in artifacts.items() if (attempt / relative).is_file()
     }
