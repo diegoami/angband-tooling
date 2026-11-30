@@ -1,0 +1,11 @@
+{
+  "schema": "angband-tooling/run/v1",
+  "tool": {"id": "headless-runner-rust", "version": "0.1.0"},
+  "operation": "fresh_run",
+  "attempt": "attempt-incomplete",
+  "borg": {"id": "borg-rs", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+  "engine": {"id": "angband", "revision": "cccccccccccccccccccccccccccccccccccccccc", "tree": "dddddddddddddddddddddddddddddddddddddddd"},
+  "build": {"receipt_sha256": "3333333333333333333333333333333333333333333333333333333333333333", "binary_sha256": "5555555555555555555555555555555555555555555555555555555555555555"},
+  "seed": 42,
+  "stopping_rule": {"unit": "absolute engine ticks", "turn_cap": 1000}
+}
