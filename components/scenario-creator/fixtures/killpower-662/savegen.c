@@ -16,9 +16,12 @@
  *        tracked power).  With the correction the tracked power is 1.
  *  two   2 hp, just above the rounding edge: the base tracks 1, the
  *        correction tracks 2.
- *  zero  control: exactly 0 hp while alive.  The game kills a monster
- *        only below 0 hp (its death test is hp < 0), so 0 is the
- *        faithful reading and both variants agree.
+ *  zero  exactly 0 hp while alive.  The game kills a monster only
+ *        below 0 hp (its death test is hp < 0).  The health bar still
+ *        shows one star, so with the correction the fix tracks power 1
+ *        while the base tracks 0: the two variants disagree on this
+ *        case.  (The upstream kit called it a control against its
+ *        third, zero-cap build, which this manifest does not pin.)
  *
  * Env: SCENARIO_PROFILE (user dir), SCENARIO_MODE
  *      (full|one|two|zero), SCENARIO_SAVE (savefile name, written

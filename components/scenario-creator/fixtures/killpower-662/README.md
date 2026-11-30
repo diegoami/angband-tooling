@@ -108,12 +108,22 @@ at `753c2969f1c4fd445561332e5d2666bac7326112`, path
 update owner are recorded in the component
 [ATTRIBUTION](../ATTRIBUTION.md).
 
-The fixture sources are unchanged from the pinned revisions. The
-manifest (`scenario.json`) was adapted for this toolkit:
+The fixture programs are byte-identical to the pinned revision except
+one documented deviation: the `zero` mode's header comment in each file,
+which upstream described as a control where "both variants agree
+(identical logs)" against its third zero-cap build. This manifest does
+not pin that build, and the two pinned builds disagree on the case, so
+the comments now describe the shipped contract. No code changed; the
+deviation is recorded in the component
+[ATTRIBUTION](../ATTRIBUTION.md).
+
+The manifest (`scenario.json`) was adapted for this toolkit:
 
 - The three tracker build pins (`574b618c`, `d13398c3f`, `446ddac23`)
   are replaced by the two pinned-borg-c consumer builds above, which
-  carry the same fix. The `zero` build and its expectations and log
+  carry the same fix and declare the official Angband import
+  `c14fa18b0c94c29904ce834f243a5d2af1152935` as their
+  `upstream_revision`. The `zero` build and its expectations and log
   comparisons are dropped (that boundary is the separate damage-cap
   fix, tracker draft #679).
 - The `cross` case's base expectation is pinned to the measured product

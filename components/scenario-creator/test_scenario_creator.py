@@ -21,6 +21,10 @@ printf 'stub savegen finished: 1/1 passed\\n'
 SAVEPLAY_STUB = """#!/bin/sh
 label=$(printf '%s' "$SCENARIO_PROFILE" | sed 's#.*/observers/\\([^/]*\\)/.*#\\1#')
 save="$SCENARIO_PROFILE/save/$SCENARIO_SAVE"
+if grep -q setupfail "$save"; then
+    printf 'SETUPFAIL player=(3,12)\\n'
+    exit 1
+fi
 if ! grep -q stub "$save"; then
     printf 'SETUPFAIL load\\n'
     exit 1
@@ -91,6 +95,9 @@ class ScenarioCreatorTests(unittest.TestCase):
         self.unrelated.mkdir()
         self.bin_dir.mkdir()
         write_executable(self.bin_dir / "cmake", CMAKE_STUB)
+        flock = shutil.which("flock")
+        if flock:
+            (self.bin_dir / "flock").symlink_to(flock)
         self.scratch = root / "scratch"
         self.scratch.mkdir()
         self.runner = self.toolkit / "scenario-creator"
@@ -130,25 +137,31 @@ class ScenarioCreatorTests(unittest.TestCase):
         for name, stub in (("scenario-savegen", SAVEGEN_STUB),
                            ("scenario-saveplay", SAVEPLAY_STUB)):
             write_executable(game / name, stub)
-        for name in ("savegen.c", "saveplay.c"):
-            (fixture / name).write_text("/* stub fixture source */\n")
-        (build / "source").mkdir()
+        source = build / "source"
+        (source / "src" / "borg").mkdir(parents=True)
+        (source / "CMakeLists.txt").write_text("# stub exported project\n")
+        (source / "src" / "main.c").write_text("/* stub engine source */\n")
+        (source / "src" / "borg" / "borg.c").write_text("/* stub borg source */\n")
+        import hashlib
         receipt = {
             "schema": "angband-tooling/scenario-build/v1",
             "source_repository": {"id": repository,
                                   "url": "https://example.invalid/repo"},
             "source_commit": revision,
             "source_provenance": {"kind": "local_checkout", "path": str(build)},
-            "binaries_sha256": {"angband": "0" * 64},
+            "binaries_sha256": {"angband": hashlib.sha256(
+                (game / "angband").read_bytes()).hexdigest()},
             "fixture_binaries_sha256": {},
             "data_sha256": {},
+            "source_sha256": {
+                str(path.relative_to(source)): hashlib.sha256(
+                    path.read_bytes()).hexdigest()
+                for path in sorted(source.rglob("*")) if path.is_file()
+            },
             "compiler": "stub cc",
             "platform": "stub platform",
             "complete": True,
         }
-        import hashlib
-        receipt["binaries_sha256"]["angband"] = hashlib.sha256(
-            (game / "angband").read_bytes()).hexdigest()
         (build / "build.json").write_text(json.dumps(receipt, indent=2) + "\n")
         return build
 
@@ -166,7 +179,7 @@ class ScenarioCreatorTests(unittest.TestCase):
     def test_version(self):
         result = self.command("--version")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("0.1.0", result.stdout)
+        self.assertIn("0.2.0", result.stdout)
 
     def test_run_compares_stub_builds(self):
         result = self.run_stub()
@@ -340,8 +353,24 @@ class ScenarioCreatorTests(unittest.TestCase):
         receipt = self.attempt_result(result, line=0)
         self.assertTrue(receipt["load_rejected"])
         self.assertFalse(receipt["loaded"])
+        self.assertEqual(receipt["setup_failure"], "load")
         self.assertTrue(receipt["save_copy_unchanged"])
         self.assertEqual(save.read_bytes(), b"SaveVNLA\x00broken bytes")
+
+    def test_observe_reports_setup_failure_separately(self):
+        save = self.work / "setupfail.sav"
+        save.write_bytes(b"SaveVNLA-stub-setupfail")
+        result = self.command(
+            "observe", "--scenario", str(self.scenario),
+            "--build", f"fix={self.fix_build}", "--mode", "alpha", "--save", str(save),
+            "--output-dir", str(self.work / "results"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not set up", result.stderr)
+        self.assertNotIn("rejected the save", result.stderr)
+        receipt = self.attempt_result(result, line=0)
+        self.assertEqual(receipt["setup_failure"], "player=(3,12)")
+        self.assertFalse(receipt["load_rejected"])
+        self.assertFalse(receipt["loaded"])
 
     def test_observe_runs_stub_observer(self):
         save = self.work / "good.sav"
@@ -355,6 +384,64 @@ class ScenarioCreatorTests(unittest.TestCase):
         self.assertTrue(receipt["loaded"])
         self.assertEqual(receipt["build"]["borg"]["id"], "patched-borg-c")
         self.assertEqual(save.read_bytes(), b"SaveVNLA-stub-good")
+        # The observation records the same evidence identity as a comparison.
+        self.assertIn("scenario-saveplay", receipt["build"]["observer_binaries_sha256"])
+        self.assertIn("saveplay.c", receipt["build"]["fixture_sources_sha256"])
+        self.assertIn("savegen.c", receipt["scenario"]["sources_sha256"])
+
+    def test_run_rejects_tampered_source_tree(self):
+        borg_source = self.base_build / "source" / "src" / "borg" / "borg.c"
+        borg_source.write_text("/* edited after prepare */\n")
+        result = self.run_stub()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("changed since prepare", result.stderr)
+        self.assertIn("compile from this tree", result.stderr)
+        self.assertFalse((self.work / "results").exists())
+
+    def test_run_records_engine_upstream_from_manifest(self):
+        manifest = scenario_with_cases(STUB_CASES, [["base", "fix", "beta"]])
+        manifest["builds"]["fix"]["upstream_revision"] = (
+            "c14fa18b0c94c29904ce834f243a5d2af1152935")
+        result = self.run_stub(scenario=self.make_stub_scenario(manifest))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = self.attempt_result(result)
+        self.assertEqual(receipt["builds"]["fix"]["engine"]["upstream_revision"],
+                         "c14fa18b0c94c29904ce834f243a5d2af1152935")
+        self.assertNotIn("upstream_revision", receipt["builds"]["base"]["engine"])
+
+    def test_run_records_fixture_evidence(self):
+        result = self.run_stub()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = self.attempt_result(result)
+        for label in ("base", "fix"):
+            build = receipt["builds"][label]
+            self.assertIn("scenario-saveplay", build["observer_binaries_sha256"])
+            self.assertIn("savegen.c", build["fixture_sources_sha256"])
+            self.assertIn("saveplay.c", build["fixture_sources_sha256"])
+            self.assertGreater(build["source_tree_files"], 0)
+
+    def test_prepare_rejects_existing_directory_with_guidance(self):
+        existing = self.work / "leftover-build"
+        existing.mkdir()
+        (existing / "build.json").write_text('{"complete": false}\n')
+        result = self.command("prepare", "--build", str(existing))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("remove the existing directory first", result.stderr)
+
+    def test_manifest_rejects_boolean_pass_count(self):
+        cases = json.loads(json.dumps(STUB_CASES))
+        cases["alpha"]["expect"]["fix"]["passed"] = True
+        result = self.run_stub(scenario=self.make_stub_scenario(
+            scenario_with_cases(cases)))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("0/1 pass count", result.stderr)
+
+    def test_manifest_validates_upstream_revision(self):
+        manifest = scenario_with_cases(STUB_CASES, [["base", "fix", "beta"]])
+        manifest["builds"]["fix"]["upstream_revision"] = "short"
+        result = self.run_stub(scenario=self.make_stub_scenario(manifest))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("upstream_revision must be a full 40-hex SHA", result.stderr)
 
     def test_manifest_validation(self):
         bad = scenario_with_cases(STUB_CASES)

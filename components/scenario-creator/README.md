@@ -27,9 +27,10 @@ work=/absolute/path/to/external-work
 a caller-selected ordinary directory holding every build, save, log and
 result. Nothing is written back into the checkout; delete `$work` when
 you are done. Every command that writes takes an explicit
-`--output-dir` (or `--build`) under `$work`, and each attempt gets its
-own `attempt-*` directory, so retries and concurrent runs cannot
-overwrite one another.
+`--output-dir` (or `--build`) under `$work`, each attempt gets its own
+`attempt-*` directory, and the per-build fixture refresh takes the same
+lock as the build, so retries and concurrent runs sharing a build pair
+cannot overwrite one another.
 
 ## The scenario
 
@@ -65,9 +66,15 @@ Fetches the pinned revision from the selected permitted repository (or a
 local checkout with `--source`, fetching disabled), exports it, compiles
 the game and the scenario fixture targets, and writes a `build.json`
 receipt recording the source pin, provenance, compiler, platform, and
-binary and data hashes. Omit `--revision` to build the repository's
-current HEAD. The build directory is reusable: the fixture programs are
-recompiled from the active scenario before every comparison.
+binary, game-data and **source-tree** hashes — the fixture programs
+compile from that exported tree, so every comparison first verifies the
+tree is still the prepared state; an edit under the build's `source/src`
+after prepare is rejected instead of measured. Omit `--revision` to
+build the repository's current HEAD. The build directory is reusable:
+the fixture programs are recompiled from the active scenario before
+every comparison, under the same lock as the build itself. A failed
+prepare leaves an incomplete build; remove the directory before
+retrying.
 
 ```sh
 scenario-creator run --scenario NAME|PATH --build LABEL=DIR [--build ...]
@@ -83,9 +90,11 @@ leave its copy byte-identical. `identical_logs` entries require the two
 builds' raw logs to match byte for byte (the controls). The attempt's
 `result.json` (`angband-tooling/scenario-result/v1`) records the tool
 and observer identity, each build's repository, revisions, Borg and
-engine identity, receipts and binary hashes, the save hashes, every
-observation, and the comparisons. Exit 0 when everything passes, 1 on an
-expectation mismatch, 2 on a rejection before any launch.
+engine identity (including the manifest's upstream Angband revision),
+receipts, binary hashes, the fixture source hashes as compiled, the save
+hashes, every observation, and the comparisons. Exit 0 when everything
+passes, 1 on an expectation mismatch, 2 on a rejection before any
+launch.
 
 ```sh
 scenario-creator observe --scenario NAME|PATH --build LABEL=DIR --mode MODE
@@ -94,7 +103,10 @@ scenario-creator observe --scenario NAME|PATH --build LABEL=DIR --mode MODE
 
 Runs the observer once on a disposable copy of an existing savefile —
 for probing a save you already have, and for checking that a build
-accepts it. Exit 2 identifies an input the build cannot load.
+accepts it. Exit 0 when the save loads, 1 when the observer cannot set
+up (a fixture problem, reported with its `SETUPFAIL` reason), 2 when
+the engine rejects the save bytes. The result records the observer
+binary and fixture source hashes like the comparison does.
 
 ## Milestone 1 qualification
 
@@ -266,11 +278,12 @@ under `$work`. Run the offline test suite with
 A scenario is a directory containing `scenario.json`,
 `savegen.c`, `saveplay.c` and `borg.txt`. The manifest declares
 `angband-tooling/scenario/v1`: the `repositories` map, each `builds`
-label with its repository and full revision, the `generator` build
-label, the `borg_config` path, the `cases` (each with a save name and a
-per-build `expect` of an assertion count and log patterns), and
-`identical_logs` triples. The bundled fixture's README documents the
-loop; the original authoring guide is the historical
+label with its repository, full revision and optional upstream Angband
+revision, the `generator` build label, the `borg_config` path, the
+`cases` (each with a save name and a per-build `expect` of an assertion
+count and log patterns), and `identical_logs` triples. The bundled
+fixture's README documents the loop; the original authoring guide is the
+historical
 [scenario creator README](https://github.com/diegoami/angband-scenario-creator/blob/7673c88a27e1b3313aea2a4cd060a52185198604/README.md).
 
 ## Limitations

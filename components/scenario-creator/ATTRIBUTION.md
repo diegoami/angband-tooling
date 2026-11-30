@@ -6,10 +6,18 @@ The bundled `killpower-662` scenario was extracted from historical
 project sources into this repository so a clean toolkit checkout needs
 neither of them at runtime:
 
-- Fixture programs `savegen.c` and `saveplay.c` and the scenario notes
-  are from [diegoami/angband-scenarios](https://github.com/diegoami/angband-scenarios)
+- Fixture programs `savegen.c` and `saveplay.c` are from
+  [diegoami/angband-scenarios](https://github.com/diegoami/angband-scenarios)
   at `42292ec145c7a7c1b1358ef42a28c7369c84382e`, path `killpower-662/`.
-  Their contents are unchanged.
+  They are byte-identical to that revision except one documented
+  deviation: the `zero` mode's header comment in each file, which
+  upstream describes as a control where "both variants agree (identical
+  logs)" against a third zero-cap build this manifest does not pin. The
+  comments now describe the shipped contract (the base tracks 0, the
+  fix tracks the bar's 1, so the two builds disagree). No code changed.
+- The scenario notes in the fixture README are adapted from that
+  package's README: the case table was re-pinned to the two consumer
+  builds, and the provenance and adaptation record was added.
 - The Borg configuration `borg.txt` is from
   [diegoami/neo-angband-tracker](https://github.com/diegoami/neo-angband-tracker)
   at `753c2969f1c4fd445561332e5d2666bac7326112`, path
@@ -17,13 +25,14 @@ neither of them at runtime:
   unchanged.
 - The manifest `scenario.json` is a documented adaptation of the source
   package's manifest: build pins were moved from the tracker revisions
-  to the pinned-borg-c consumer revisions, the `zero` build and its
+  to the patched-borg-c consumer revisions (each with the official
+  Angband import as `upstream_revision`), the `zero` build and its
   entries were dropped, the `cross` base expectation was pinned to the
   measured product behaviour, and `borg_config` points at the bundled
   file. The fixture README records each adaptation.
 
 The source issue is
-[neo-angband-tracker#662](https://github.com/dieami/neo-angband-tracker/issues/662).
+[neo-angband-tracker#662](https://github.com/diegoami/neo-angband-tracker/issues/662).
 Both repositories are historical sources; the finished workflow needs
 only the pinned game repository.
 
@@ -48,7 +57,11 @@ tracker worktrees, fixture programs are recompiled per scenario against
 a prepared build, scenarios resolve by name or filesystem path, outputs
 go to a caller-selected external root with unique attempts, and
 incompatible targets and inputs are rejected with exit 2 before any
-launch.
+launch. Each receipt also pins the exported source tree the fixture
+programs compile from (verified before every comparison), the fixture
+refresh takes the same lock as the build, each manifest build declares
+its upstream Angband revision, and the observer records its binary and
+fixture source hashes in every result.
 
 ## Licenses
 

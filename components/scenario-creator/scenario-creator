@@ -12,18 +12,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PATCHED_BORG = "patched-borg-c"
 ORIGINAL_BORG = "original-c-borg"
 ANGBAND_REPO = "angband"
 SOURCES = {
     PATCHED_BORG: "https://github.com/diegoami/patched-borg-c",
     ANGBAND_REPO: "https://github.com/angband/angband",
-}
-# Official Angband import under the scenario's pinned product revisions.
-KNOWN_UPSTREAM = {
-    "490e8aca0e194484863f4d799c7e373a167606ba": "c14fa18b0c94c29904ce834f243a5d2af1152935",
-    "8f4ea49e8bc783f41a8b859b893afd1437036946": "c14fa18b0c94c29904ce834f243a5d2af1152935",
 }
 DEFAULT_SCENARIO = "killpower-662"
 COMPONENT = Path(__file__).resolve().parent
@@ -64,12 +59,12 @@ def log_line(message):
     print(message, flush=True)
 
 
-def borg_identity(repository, revision):
+def borg_identity(repository, revision, upstream=None):
     implementation = ORIGINAL_BORG if repository == ANGBAND_REPO else repository
     borg = {"id": implementation, "revision": revision}
     engine = {"id": "angband", "revision": revision}
-    if revision in KNOWN_UPSTREAM:
-        engine["upstream_revision"] = KNOWN_UPSTREAM[revision]
+    if upstream:
+        engine["upstream_revision"] = upstream
     return borg, engine
 
 
@@ -107,6 +102,9 @@ def load_manifest(scenario):
         repository = build["repository"]
         if repositories.get(repository) != SOURCES[repository]:
             raise ValueError(f"repositories must map {repository} to {SOURCES[repository]}")
+        if "upstream_revision" in build and not re.fullmatch(
+                r"[a-f0-9]{40}", build.get("upstream_revision", "")):
+            raise ValueError(f"build {label} upstream_revision must be a full 40-hex SHA")
     config = manifest.get("borg_config", "borg.txt")
     if not isinstance(config, Path.__class__) and not isinstance(config, str):
         raise ValueError("borg_config must be a path relative to the scenario")
@@ -130,7 +128,10 @@ def load_manifest(scenario):
         if not isinstance(expect, dict) or set(expect) != set(builds):
             raise ValueError(f"case {mode} needs expectations for every build")
         for label, wanted in expect.items():
-            if wanted.get("passed") not in (0, 1) or not wanted.get("matches"):
+            # Reject JSON booleans: True is an int in Python and would
+            # otherwise pass validation while never matching a summary.
+            if (isinstance(wanted.get("passed"), bool)
+                    or wanted.get("passed") not in (0, 1) or not wanted.get("matches")):
                 raise ValueError(f"case {mode}/{label} needs a 0/1 pass count and patterns")
             for pattern in wanted["matches"]:
                 re.compile(pattern)
@@ -154,7 +155,9 @@ def check_build(build, label, manifest=None):
     receipt = read_object(path, raw)
     if (receipt.get("schema") != BUILD_SCHEMA or receipt.get("complete") is not True
             or not isinstance(receipt.get("binaries_sha256"), dict)
-            or not isinstance(receipt.get("data_sha256"), dict)):
+            or not isinstance(receipt.get("data_sha256"), dict)
+            or not isinstance(receipt.get("source_sha256"), dict)
+            or not receipt["source_sha256"]):
         raise ValueError(f"{path} does not describe a complete scenario build")
     binaries = Path(build) / "build" / "game"
     for name in ("angband",):
@@ -172,6 +175,16 @@ def check_build(build, label, manifest=None):
         data = Path(build) / "source" / name
         if not data.is_file() or sha256(data) != digest:
             raise ValueError(f"game data {data} is missing or changed since prepare")
+    # The observer is compiled from the exported source tree, so the receipt
+    # pins that tree and every run verifies it: an edit under source/src after
+    # prepare is rejected instead of measured.
+    for name, digest in receipt["source_sha256"].items():
+        source = Path(build) / "source" / name
+        if not source.is_file() or sha256(source) != digest:
+            raise ValueError(
+                f"{source} is missing or changed since prepare. The fixture programs "
+                f"compile from this tree; prepare a fresh build to change it"
+            )
     if manifest is not None:
         wanted = manifest["builds"][label]
         repository = receipt.get("source_repository") or {}
@@ -191,12 +204,17 @@ def check_build(build, label, manifest=None):
 
 
 def refresh_fixture(build, scenario, log, jobs):
-    """Copy this scenario's fixture sources into the build and recompile them."""
+    """Copy this scenario's fixture sources into the build and recompile them.
+
+    The copy-and-rebuild runs under the same lock prepare uses: the build
+    tree is shared between runs, and two scenarios refreshing one build
+    concurrently would otherwise observe with each other's fixture.
+    """
     fixture = Path(build) / "build" / "fixture"
     for name in FIXTURE_SOURCES:
         shutil.copyfile(scenario / name, fixture / name)
         os.utime(fixture / name)
-    command = ["cmake", "--build", str(Path(build) / "build"),
+    command = ["flock", LOCK, "cmake", "--build", str(Path(build) / "build"),
                "--target", "scenario-savegen", "scenario-saveplay",
                "--parallel", str(jobs)]
     with open(log, "w", encoding="utf-8") as stream:
@@ -205,8 +223,11 @@ def refresh_fixture(build, scenario, log, jobs):
         raise ValueError(
             f"The fixture sources did not compile against {build}. See {log}"
         )
-    return {name: sha256(Path(build) / "build" / "game" / f"scenario-{phase}")
-            for name, phase in (("savegen", "savegen"), ("saveplay", "saveplay"))}
+    sources = {name: sha256(fixture / name) for name in FIXTURE_SOURCES}
+    binaries = {f"scenario-{phase}": sha256(Path(build) / "build" / "game"
+                                             / f"scenario-{phase}")
+                for phase in ("savegen", "saveplay")}
+    return {"sources_sha256": sources, "binaries_sha256": binaries}
 
 
 def fixture_environment(scratch, profile, mode, save):
@@ -261,7 +282,11 @@ def prepare(args):
     build = args.build.resolve()
     outside_toolkit(build)
     if build.exists():
-        raise ValueError(f"Choose a new path for --build: {build}")
+        raise ValueError(
+            f"Choose a new path for --build, or remove the existing directory first: "
+            f"{build}. A failed prepare leaves an incomplete build that must be "
+            f"removed before retrying"
+        )
     source = args.source.resolve() if args.source else None
     if source and build.is_relative_to(source):
         raise ValueError(f"Choose a build path outside the game source checkout: {source}")
@@ -361,6 +386,14 @@ def prepare(args):
             for directory in ("gamedata", "customize")
             for path in sorted((exported / "lib" / directory).rglob("*")) if path.is_file()
         }
+        # The fixture programs compile from the exported source tree (with
+        # prepare's version and CMakeLists additions), so pin it in the
+        # receipt; check_build verifies it before every comparison.
+        receipt["source_sha256"] = {
+            str(path.relative_to(exported)): sha256(path)
+            for path in sorted((exported / "src").rglob("*")) if path.is_file()
+        }
+        receipt["source_sha256"]["CMakeLists.txt"] = sha256(exported / "CMakeLists.txt")
         receipt["complete"] = True
         write_json(build / "build.json", receipt)
         borg, engine = borg_identity(args.repo, commit)
@@ -411,9 +444,9 @@ def compare(args):
     scratch = attempt / "scratch"
     config = (scenario / manifest.get("borg_config", "borg.txt")).read_bytes()
 
-    observer_hashes = {}
+    observer_builds = {}
     for label, path in builds.items():
-        observer_hashes[label] = refresh_fixture(
+        observer_builds[label] = refresh_fixture(
             path, scenario, attempt / "logs" / f"build-{label}.log", args.jobs)
 
     generator = manifest["generator"]
@@ -471,7 +504,8 @@ def compare(args):
                 "matched": matched, "missing_patterns": missing_patterns,
                 "log": str(observer_log.relative_to(attempt)),
                 "log_sha256": sha256(observer_log),
-                "observer_binary_sha256": observer_hashes[label]["saveplay"],
+                "observer_binary_sha256":
+                    observer_builds[label]["binaries_sha256"]["scenario-saveplay"],
             }
             good &= ok
             detail = f" (see {observer_log})" if not ok else ""
@@ -517,11 +551,16 @@ def compare(args):
                 "source_commit": receipts[label][0]["source_commit"],
                 "source_provenance": receipts[label][0]["source_provenance"],
                 "borg": borg_identity(receipts[label][0]["source_repository"]["id"],
-                                      receipts[label][0]["source_commit"])[0],
+                                      receipts[label][0]["source_commit"],
+                                      manifest["builds"][label].get("upstream_revision"))[0],
                 "engine": borg_identity(receipts[label][0]["source_repository"]["id"],
-                                        receipts[label][0]["source_commit"])[1],
+                                        receipts[label][0]["source_commit"],
+                                        manifest["builds"][label].get("upstream_revision"))[1],
                 "receipt_sha256": receipts[label][1],
                 "binaries_sha256": receipts[label][0]["binaries_sha256"],
+                "source_tree_files": len(receipts[label][0]["source_sha256"]),
+                "fixture_sources_sha256": observer_builds[label]["sources_sha256"],
+                "observer_binaries_sha256": observer_builds[label]["binaries_sha256"],
                 "compiler": receipts[label][0]["compiler"],
                 "platform": receipts[label][0]["platform"],
             }
@@ -571,19 +610,20 @@ def observe(args):
     (attempt / "logs").mkdir()
     scratch = attempt / "scratch"
     config = (scenario / manifest.get("borg_config", "borg.txt")).read_bytes()
-    refresh_fixture(build, scenario, attempt / "logs" / "build.log", args.jobs)
+    refreshed = refresh_fixture(build, scenario, attempt / "logs" / "build.log", args.jobs)
     profile = attempt / "observers" / label / args.mode
     (profile / "save").mkdir(parents=True)
     (profile / "borg.txt").write_bytes(config)
     name = manifest["cases"][args.mode]["save"]
     copy = profile / "save" / name
     shutil.copyfile(save, copy)
+    unchanged = copy.is_file() and sha256(copy) == sha256(save)
     log = attempt / "logs" / f"observe-{label}-{args.mode}.log"
     code, text, error = run_fixture(build / "build" / "game", "saveplay", scratch, profile,
                                     args.mode, name, log, args.timeout)
     loaded = bool(re.search(r"^LOADED ", text, re.MULTILINE))
-    rejected = bool(re.search(r"^SETUPFAIL load", text, re.MULTILINE))
-    unchanged = copy.is_file() and sha256(copy) == sha256(save)
+    setup_failure = re.search(r"^SETUPFAIL (.+)$", text, re.MULTILINE)
+    upstream = manifest["builds"][label].get("upstream_revision")
     result = {
         "schema": RESULT_SCHEMA,
         "attempt": attempt.name,
@@ -593,35 +633,49 @@ def observe(args):
         "scenario": {
             "name": manifest["name"], "path": str(scenario),
             "manifest_sha256": sha256(scenario / "scenario.json"),
+            "sources_sha256": {name: sha256(scenario / name) for name in FIXTURE_SOURCES},
         },
         "build": {
             "label": label, "path": str(build),
             "source_repository": receipt["source_repository"],
             "source_commit": receipt["source_commit"],
-            "borg": borg_identity(receipt["source_repository"]["id"], receipt["source_commit"])[0],
+            "borg": borg_identity(receipt["source_repository"]["id"],
+                                  receipt["source_commit"], upstream)[0],
             "engine": borg_identity(receipt["source_repository"]["id"],
-                                    receipt["source_commit"])[1],
+                                    receipt["source_commit"], upstream)[1],
             "receipt_sha256": receipt_digest,
+            "binaries_sha256": receipt["binaries_sha256"],
+            "fixture_sources_sha256": refreshed["sources_sha256"],
+            "observer_binaries_sha256": refreshed["binaries_sha256"],
         },
         "mode": args.mode,
         "input_save": str(save),
         "input_save_sha256": sha256(save),
         "loaded": loaded,
-        "load_rejected": rejected,
+        "setup_failure": setup_failure.group(1) if setup_failure else None,
         "exit_code": code,
         "error": error,
         "save_copy_unchanged": unchanged,
         "log": str(log.relative_to(attempt)),
         "log_sha256": sha256(log),
     }
+    result["load_rejected"] = bool(setup_failure and "load" in setup_failure.group(1).split())
     write_json(attempt / "result.json", result)
     log_line(f"Result {attempt / 'result.json'}")
     if error:
         print(f"scenario-creator: {error}", file=sys.stderr)
         return 1
-    if rejected or not loaded:
+    if result["load_rejected"]:
         print(f"scenario-creator: the build rejected the save (see {log})", file=sys.stderr)
         return 2
+    if not loaded:
+        if setup_failure:
+            print(f"scenario-creator: the observer could not set up "
+                  f"({setup_failure.group(1)}). See {log}", file=sys.stderr)
+        else:
+            print(f"scenario-creator: the observer did not load the save. See {log}",
+                  file=sys.stderr)
+        return 1
     return 0
 
 

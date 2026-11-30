@@ -17,8 +17,11 @@
  *  one   the 1-hp boundary: the base tracks power 0 for a living
  *        monster (attack cap 0); the correction tracks 1 (cap 2).
  *  two   2 hp: the base tracks 1; the correction tracks 2 (cap 4).
- *  zero  control: exactly 0 hp while alive - the game kills only below
- *        0, so 0 is faithful and both variants agree (identical logs).
+ *  zero  exactly 0 hp while alive - the game kills only below 0.  The
+ *        health bar still shows one star, so the fix tracks power 1
+ *        while the base tracks 0: the two variants disagree on this
+ *        case.  (The upstream kit called it a control against its
+ *        third, zero-cap build, which this manifest does not pin.)
  *
  * Env: SCENARIO_PROFILE (user dir with borg.txt), SCENARIO_MODE
  *      (full|one|two|zero), SCENARIO_SAVE (savefile name inside

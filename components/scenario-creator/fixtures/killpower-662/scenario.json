@@ -16,11 +16,13 @@
   "builds": {
     "base": {
       "repository": "patched-borg-c",
-      "revision": "490e8aca0e194484863f4d799c7e373a167606ba"
+      "revision": "490e8aca0e194484863f4d799c7e373a167606ba",
+      "upstream_revision": "c14fa18b0c94c29904ce834f243a5d2af1152935"
     },
     "fix": {
       "repository": "patched-borg-c",
-      "revision": "8f4ea49e8bc783f41a8b859b893afd1437036946"
+      "revision": "8f4ea49e8bc783f41a8b859b893afd1437036946",
+      "upstream_revision": "c14fa18b0c94c29904ce834f243a5d2af1152935"
     }
   },
   "generator": "base",
