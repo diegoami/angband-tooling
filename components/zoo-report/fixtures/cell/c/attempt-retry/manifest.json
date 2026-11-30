@@ -1,0 +1,12 @@
+{
+  "schema": "angband-tooling/run/v1",
+  "tool": {"id": "headless-runner-c", "version": "0.4.0"},
+  "operation": "fresh_run",
+  "attempt": "attempt-retry",
+  "borg": {"id": "original-c-borg", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  "engine": {"id": "angband", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "tree": ""},
+  "build": {"receipt_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "binary_sha256": "4444444444444444444444444444444444444444444444444444444444444444"},
+  "seed": 42,
+  "stopping_rule": {"unit": "absolute engine ticks", "turn_cap": 1000},
+  "outcome": {"status": "turn_cap", "final_tick": 1000, "borg_decisions": 131}
+}

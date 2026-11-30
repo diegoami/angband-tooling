@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Summarize existing Angband runner attempts in an external Markdown report."""
+
+import argparse
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+from typing import Optional
+
+MANIFEST = "manifest.json"
+SCHEMA = "angband-tooling/run/v1"
+PRODUCERS = {"headless-runner-c", "headless-runner-rust"}
+OUTCOMES = ("death", "turn_cap", "completion", "stalled", "wall_timeout", "harness_failure")
+PROBLEMS = ("Incomplete", "Unreadable", "Unsupported")
+CHECKOUT_ENTRY = "components/zoo-report/zoo-report"
+
+
+@dataclass(frozen=True, order=True)
+class Build:
+    borg: str
+    borg_revision: str
+    engine: str
+    engine_revision: str
+    engine_tree: str
+    receipt_sha256: str
+    binary_sha256: str
+
+
+@dataclass
+class Attempt:
+    path: Path
+    build: Optional[Build] = None
+    producer: str = ""
+    operation: str = ""
+    seed: Optional[int] = None
+    status: str = ""
+    problem: str = ""
+    notes: list = field(default_factory=list)
+    stopping_rule: dict = field(default_factory=dict)
+    outcome: dict = field(default_factory=dict)
+
+    def bucket(self):
+        return ("issue", self.problem) if self.problem else ("outcome", self.status)
+
+
+def fields(value):
+    return value if isinstance(value, dict) else {}
+
+
+def string(value):
+    return value if isinstance(value, str) and value.strip() else ""
+
+
+def number(value):
+    return str(value) if type(value) is int else "—"
+
+
+def fail_walk(error):
+    raise error
+
+
+def attempt_paths(root):
+    if root.name.startswith("attempt-"):
+        yield root
+        return
+    for name, directories, files in os.walk(root, onerror=fail_walk):
+        directory = Path(name)
+        if MANIFEST in files or MANIFEST in directories:
+            yield directory
+            directories.clear()
+            continue
+        attempts = [child for child in directories if child.startswith("attempt-")]
+        directories[:] = [child for child in directories if not child.startswith("attempt-")]
+        yield from (directory / child for child in attempts)
+
+
+def read_attempt(path):
+    attempt = Attempt(path)
+    try:
+        if path.is_symlink():
+            raise ValueError("attempt directory is a symbolic link")
+        manifest = path / MANIFEST
+        if not stat.S_ISREG(manifest.lstat().st_mode):
+            raise ValueError("manifest.json is not a regular file")
+        record = json.loads(manifest.read_text(encoding="utf-8"))
+        if not isinstance(record, dict):
+            raise ValueError("manifest.json must contain a JSON object")
+    except FileNotFoundError:
+        attempt.problem = "Incomplete"
+        attempt.notes.append("missing manifest.json")
+        return attempt
+    except (OSError, ValueError, RecursionError) as exc:
+        attempt.problem = "Unreadable"
+        attempt.notes.append(exc.strerror if isinstance(exc, OSError) else str(exc))
+        return attempt
+
+    tool = fields(record.get("tool"))
+    producer = string(tool.get("id"))
+    attempt.producer = " ".join(filter(None, [producer, string(tool.get("version"))]))
+    attempt.operation = string(record.get("operation"))
+    schema = string(record.get("schema"))
+    if schema != SCHEMA or producer not in PRODUCERS or attempt.operation != "fresh_run":
+        attempt.problem = "Unsupported"
+        attempt.notes.append(f"manifest schema {schema or 'missing'}, producer or operation outside M1")
+        return attempt
+
+    borg, engine, build = (fields(record.get(key)) for key in ("borg", "engine", "build"))
+    tree = engine.get("tree")
+    binary = string(build.get("binary_sha256"))
+    receipt = string(build.get("receipt_sha256"))
+    borg_id, borg_revision = string(borg.get("id")), string(borg.get("revision"))
+    engine_id, engine_revision = string(engine.get("id")), string(engine.get("revision"))
+    if (borg_id and engine_id
+            and all(re.fullmatch(r"[0-9a-fA-F]{40}", rev) for rev in (borg_revision, engine_revision))
+            and all(re.fullmatch(r"[0-9a-fA-F]{64}", digest) for digest in (receipt, binary))
+            and (tree in (None, "") or re.fullmatch(r"[0-9a-fA-F]{40}", string(tree)))):
+        attempt.build = Build(borg_id, borg_revision.lower(), engine_id, engine_revision.lower(),
+                              (tree or "").lower(), receipt.lower(), binary.lower())
+    else:
+        attempt.notes.append("exact build identity missing or invalid")
+
+    attempt.seed = record.get("seed")
+    attempt.stopping_rule = fields(record.get("stopping_rule"))
+    attempt.outcome = fields(record.get("outcome"))
+    attempt.status = string(attempt.outcome.get("status"))
+    if not attempt.status:
+        attempt.problem = "Incomplete"
+        attempt.notes.append("missing or invalid outcome.status")
+    return attempt
+
+
+def cell(value):
+    if not value:
+        return "—"
+    value = value.encode("utf-8", errors="backslashreplace").decode("utf-8")
+    escaped = value.replace("\n", r"\n").replace("\r", r"\r").replace("|", r"\|")
+    delimiter = "`" * (1 + max(map(len, re.findall(r"`+", escaped)), default=0))
+    return f"{delimiter} {escaped} {delimiter}" if delimiter != "`" else f"`{escaped}`"
+
+
+def table(headers, rows):
+    yield "| " + " | ".join(headers) + " |"
+    yield "| " + " | ".join(["---"] * len(headers)) + " |"
+    for row in rows:
+        yield "| " + " | ".join(map(str, row)) + " |"
+
+
+def report(root, attempts):
+    groups = defaultdict(Counter)
+    totals = Counter()
+    for attempt in attempts:
+        groups[attempt.build][attempt.bucket()] += 1
+        totals[attempt.bucket()] += 1
+    builds = sorted(build for build in groups if build is not None)
+    labels = {build: f"Build {index}" for index, build in enumerate(builds, 1)}
+    labels[None] = "Unassigned"
+
+    outcomes = OUTCOMES + tuple(sorted(
+        status for kind, status in totals if kind == "outcome" and status not in OUTCOMES
+    ))
+    buckets = [("outcome", status) for status in outcomes] + [("issue", issue) for issue in PROBLEMS]
+    rows = [
+        [labels[build], sum(groups[build].values()), *(groups[build][key] for key in buckets)]
+        for build in [*builds, None] if build in groups
+    ]
+    rows.append(["All attempts", len(attempts), *(totals[key] for key in buckets)])
+
+    yield "# Zoo statistics"
+    yield ""
+    yield "Each discovered attempt directory counts once, including retries with the same seed."
+    yield "Each attempt contributes to one outcome or input problem column."
+    yield "Unassigned attempts lack a usable exact build identity."
+    yield ""
+    yield from table(["Build", "Attempts", *(cell(status) for status in outcomes), *PROBLEMS], rows)
+    yield ""
+    yield "## Build identities"
+    yield ""
+    yield from table(
+        ["Build", "Borg", "Borg revision", "Engine", "Engine revision", "Engine tree",
+         "Build receipt SHA-256", "Executable SHA-256"],
+        ([labels[build], *(cell(value) for value in vars(build).values())] for build in builds),
+    )
+    yield ""
+    yield "## Attempt records"
+    yield ""
+    yield "An em dash marks an unavailable field. Final tick and last observed tick are separate engine measurements."
+    yield ""
+    yield from table(
+        ["Attempt path", "Build", "Producer", "Operation", "Seed", "Outcome", "Cap", "Cap unit",
+         "Final engine tick", "Last observed engine tick", "Borg decisions", "Notes"],
+        ([cell(a.path.relative_to(root).as_posix()), labels[a.build], cell(a.producer),
+          cell(a.operation), number(a.seed), cell(a.status) if a.status else a.problem,
+          number(a.stopping_rule.get("turn_cap")), cell(string(a.stopping_rule.get("unit"))),
+          number(a.outcome.get("final_tick")), number(a.outcome.get("last_observed_tick")),
+          number(a.outcome.get("borg_decisions")), cell(". ".join(a.notes))]
+         for a in attempts),
+    )
+
+
+def write_report(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", dir=path.parent,
+            prefix=".zoo-report-", delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            for line in content:
+                stream.write(line + "\n")
+        # Publish a complete file without overwriting a concurrent writer.
+        os.link(temporary, path)
+    except FileExistsError as exc:
+        raise ValueError(f"Output already exists: {path}. Choose a new path") from exc
+    finally:
+        if temporary is not None:
+            temporary.unlink()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runs", type=Path, help="results root or one attempt directory")
+    parser.add_argument("--output", type=Path, required=True, help="new external Markdown file")
+    args = parser.parse_args()
+    try:
+        root = args.runs.resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError("Input must be a directory")
+        output = args.output.parent.resolve() / args.output.name
+        if output.is_relative_to(root):
+            raise ValueError("Choose an output path outside the inputs")
+        if any((parent / CHECKOUT_ENTRY).is_file() for parent in output.parents):
+            raise ValueError("Choose an output path outside the toolkit checkout")
+        attempts = [read_attempt(path) for path in sorted(attempt_paths(root))]
+        write_report(output, report(root, attempts))
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"zoo-report: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
