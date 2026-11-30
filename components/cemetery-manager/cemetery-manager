@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Archive and retrieve observed Angband death cases in a local directory."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+
+CASE_SCHEMA = "angband-tooling/cemetery-case/v1"
+RUN_SCHEMA = "angband-tooling/run/v1"
+CHECKOUT_ENTRY = "components/cemetery-manager/cemetery-manager"
+DIGEST = re.compile(r"[0-9a-f]{64}")
+CASE_ID = re.compile(r"death-[0-9a-f]{64}")
+RUN_ARTIFACTS = {
+    "native_result": "native/result.json",
+    "recording": "native/frames.jsonl",
+    "harness_log": "harness.log",
+    "terminal_log": "native/terminal.log",
+    "observer_trace": "native/trace.txt",
+}
+PROVENANCE_FIELDS = (
+    "attempt", "schema", "tool", "operation", "borg", "engine", "adapter",
+    "build", "seed", "configuration", "recording", "outcome",
+)
+
+
+def read_object(path):
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    return value
+
+
+def relative_path(value):
+    if not isinstance(value, str):
+        raise ValueError(f"Expected a relative file path, got {value!r}")
+    path = Path(value)
+    if path.is_absolute() or not path.parts or ".." in path.parts:
+        raise ValueError(f"Expected a relative file path, got {value!r}")
+    return path
+
+
+def regular_file(path, optional=False):
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        if optional:
+            return None
+        raise
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"Expected a regular file at {path}")
+    return info
+
+
+def attempt_file(attempt, reference):
+    path = (attempt / relative_path(reference)).resolve()
+    if not path.is_relative_to(attempt):
+        raise ValueError(f"Artifact reference leaves the attempt directory: {reference!r}")
+    return path
+
+
+def fingerprint(source, target=None):
+    digest = hashlib.sha256()
+    size = 0
+    for block in iter(lambda: source.read(1024 * 1024), b""):
+        digest.update(block)
+        size += len(block)
+        if target is not None:
+            target.write(block)
+    return digest.hexdigest(), size
+
+
+def retain(staging, path, source, role):
+    regular_file(source)
+    destination = staging / path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with source.open("rb") as original, destination.open("xb") as retained:
+        sha256, size = fingerprint(original, retained)
+    return {
+        "role": role, "path": path, "source": str(source),
+        "sha256": sha256, "size_bytes": size,
+    }
+
+
+def dossier(args, attempt, report, staging):
+    entries = [retain(staging, "attempt/manifest.json",
+                      attempt_file(attempt, "manifest.json"), "run_manifest")]
+    run = read_object(staging / entries[0]["path"])
+    tool = run.get("tool")
+    outcome = run.get("outcome")
+    if (
+        run.get("schema") != RUN_SCHEMA or not isinstance(tool, dict)
+        or tool.get("id") != "headless-runner-c" or run.get("operation") not in ("fresh_run", "record")
+    ):
+        raise ValueError(f"Import requires a headless-runner-c fresh_run or record with schema {RUN_SCHEMA}")
+    if not isinstance(outcome, dict) or outcome.get("status") != "death":
+        raise ValueError("Import requires a recorded death in manifest.json outcome.status")
+    artifacts = run.get("artifacts", {})
+    if not isinstance(artifacts, dict):
+        raise ValueError("Expected an object in manifest.json artifacts")
+
+    entries.append(retain(staging, "report.md", report, "report"))
+    missing = []
+    for role, default in RUN_ARTIFACTS.items():
+        key = "terminal_frames" if role == "recording" else role
+        reference = relative_path(artifacts.get(key, default)).as_posix()
+        source = attempt_file(attempt, reference)
+        if regular_file(source, optional=True):
+            entries.append(retain(staging, f"attempt/{reference}", source, role))
+        else:
+            missing.append({"role": role, "attempt_path": reference})
+
+    saves = [f"native/{name}.save" for name in ("start", "recent", "autosave", "final")]
+    save_dir = attempt_file(attempt, "native/save")
+    if save_dir.exists():
+        saves.extend(f"native/save/{path.name}" for path in sorted(save_dir.iterdir()) if path.is_file())
+    for reference in saves:
+        source = attempt_file(attempt, reference)
+        if regular_file(source, optional=True):
+            entries.append(retain(staging, f"attempt/{reference}", source, "save"))
+
+    for role in ("save", "recording", "log"):
+        for given in getattr(args, role):
+            entries.append(retain(staging, f"attachments/{role}/{given.name}",
+                                  given.resolve(), role))
+
+    if args.build_receipt:
+        receipt = retain(staging, "attachments/build_receipt/build.json",
+                         args.build_receipt.resolve(), "build_receipt")
+        build = run.get("build")
+        expected = build.get("receipt_sha256") if isinstance(build, dict) else None
+        if expected is not None and receipt["sha256"] != expected:
+            raise ValueError("Build receipt bytes disagree with manifest.json build.receipt_sha256")
+        entries.append(receipt)
+
+    roles = {entry["role"] for entry in entries}
+    for role in ("save", "build_receipt"):
+        if role not in roles:
+            missing.append({"role": role})
+    if args.recording:
+        missing = [gap for gap in missing if gap["role"] != "recording"]
+
+    return {
+        "schema": CASE_SCHEMA,
+        "case_id": f"death-{entries[0]['sha256']}",
+        "provenance": {
+            "attempt_directory": str(attempt),
+            "run": {field: run.get(field) for field in PROVENANCE_FIELDS},
+        },
+        "files": sorted(entries, key=lambda entry: entry["path"]),
+        "missing_optional": missing,
+    }
+
+
+def case_manifest(directory, verify=False):
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError(f"Expected a case directory at {directory}")
+    manifest_path = directory / "manifest.json"
+    if manifest_path.is_symlink():
+        raise ValueError(f"Expected a local manifest at {manifest_path}")
+    regular_file(manifest_path)
+    manifest = read_object(manifest_path)
+    case_id = directory.name
+    if manifest.get("schema") != CASE_SCHEMA or manifest.get("case_id") != case_id:
+        raise ValueError(f"Unsupported or mismatched case manifest at {manifest_path}")
+    if (not isinstance(manifest.get("files"), list)
+            or not isinstance(manifest.get("provenance"), dict)
+            or not isinstance(manifest.get("missing_optional"), list)):
+        raise ValueError(f"Incomplete case manifest at {manifest_path}")
+
+    files = {}
+    for entry in manifest["files"]:
+        if not isinstance(entry, dict):
+            raise ValueError(f"Invalid file inventory at {manifest_path}")
+        relative = relative_path(entry.get("path"))
+        if relative in files:
+            raise ValueError(f"Duplicate retained file {relative}")
+        files[relative] = entry
+        path = directory / relative
+        if path.resolve() != path:
+            raise ValueError(f"Retained file {relative} must stay inside the case without symlinks")
+        digest = entry.get("sha256")
+        size = entry.get("size_bytes")
+        if not isinstance(digest, str) or not DIGEST.fullmatch(digest) or type(size) is not int:
+            raise ValueError(f"Invalid recorded hash or size for {relative}")
+        if regular_file(path).st_size != size:
+            raise ValueError(f"Retained size mismatch for {relative}")
+        if verify:
+            with path.open("rb") as stream:
+                if fingerprint(stream) != (digest, size):
+                    raise ValueError(f"Retained SHA-256 mismatch for {relative}")
+    report = files.get(Path("report.md"), {})
+    run = files.get(Path("attempt/manifest.json"), {})
+    if (report.get("role") != "report" or run.get("role") != "run_manifest"
+            or f"death-{run.get('sha256')}" != case_id):
+        raise ValueError(f"Missing required dossier files or invalid identity for {case_id}")
+    return manifest
+
+
+def file_inventory(manifest):
+    return {entry["path"]: (entry["role"], entry["sha256"], entry["size_bytes"])
+            for entry in manifest["files"]}
+
+
+def import_case(index, args):
+    attempt = args.attempt.resolve(strict=True)
+    report = args.report.resolve(strict=True)
+    regular_file(report)
+    if not attempt.is_dir():
+        raise ValueError(f"Expected an attempt directory at {attempt}")
+    if index.is_relative_to(attempt):
+        raise ValueError("Choose a cemetery outside the input attempt")
+    if any((parent / CHECKOUT_ENTRY).is_file() for parent in index.parents):
+        raise ValueError("Choose a cemetery outside the toolkit checkout")
+
+    index.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".import-", dir=index) as temporary:
+        staging = Path(temporary)
+        manifest = dossier(args, attempt, report, staging)
+        case_id = manifest["case_id"]
+        with (staging / "manifest.json").open("x", encoding="utf-8") as stream:
+            json.dump(manifest, stream, indent=2, allow_nan=False)
+            stream.write("\n")
+
+        # Serialize publication among importers. Readers see only the final
+        # directory name, which appears in one rename on the same filesystem.
+        lock = os.open(index, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            destination = index / case_id
+            if destination.exists() or destination.is_symlink():
+                existing = case_manifest(destination, verify=True)
+                if (file_inventory(existing) != file_inventory(manifest)
+                        or existing.get("missing_optional") != manifest["missing_optional"]):
+                    raise ValueError(f"Conflicting dossier for {case_id}; existing case kept")
+                return {"case_id": case_id, "status": "already_registered"}
+            staging.rename(destination)
+        finally:
+            os.close(lock)
+    return {"case_id": case_id, "status": "imported"}
+
+
+def list_cases(index):
+    cases = []
+    if not index.exists():
+        return cases
+    for directory in sorted(index.iterdir()):
+        if CASE_ID.fullmatch(directory.name):
+            try:
+                case_manifest(directory)
+            except (OSError, ValueError, RuntimeError) as exc:
+                print(f"cemetery-manager: skipping {directory.name}: {exc}", file=sys.stderr)
+            else:
+                cases.append(directory.name)
+    return cases
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cemetery", required=True, type=Path, help="external cemetery directory")
+    commands = parser.add_subparsers(dest="command", required=True)
+    importer = commands.add_parser("import", help="register one death report and its attempt")
+    importer.add_argument("--attempt", required=True, type=Path, help="C runner attempt directory")
+    importer.add_argument("--report", required=True, type=Path, help="Markdown from death-report")
+    for option in ("save", "recording", "log"):
+        importer.add_argument(f"--{option}", type=Path, action="append", default=[],
+                              help=f"additional {option} file (repeatable)")
+    importer.add_argument("--build-receipt", type=Path,
+                          help="optional original build receipt file")
+    commands.add_parser("list", help="list registered case IDs")
+    getter = commands.add_parser("get", help="print the manifest for a registered case")
+    getter.add_argument("case_id")
+    getter.add_argument("--verify", action="store_true", help="verify SHA-256 of every retained file")
+
+    args = parser.parse_args()
+    try:
+        index = args.cemetery.resolve() / "cases"
+        if index.is_symlink():
+            raise ValueError(f"Expected a local cases directory at {index}")
+        if args.command == "import":
+            result = import_case(index, args)
+        elif args.command == "list":
+            result = list_cases(index)
+        else:
+            if not CASE_ID.fullmatch(args.case_id):
+                raise ValueError(f"Invalid case ID: {args.case_id!r}")
+            directory = index / args.case_id
+            if not directory.exists():
+                raise ValueError(f"Case not registered: {args.case_id}")
+            result = case_manifest(directory, verify=args.verify)
+        print(json.dumps(result, indent=2))
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"cemetery-manager: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
