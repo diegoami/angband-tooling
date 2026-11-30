@@ -104,12 +104,15 @@ The Rust input was runner 0.1.0 with Borg
 `d75e17a5ae743114c9b745934d36721800216f45`, Angband
 `5e6cd07565d145d8d5044d4c31536318ba38f785` and engine tree
 `3ea7a65540064ba31fca43b12aee1b0d070b8f7f`.
+The reader also accepts v1 `fresh_run` manifests from Rust runner 0.2.0
+for borg-rs and borg-reborn-rs. The real-output qualification covers 0.1.0.
 
 Prepare the vanilla C and pinned Rust specimens using the
 [C runner](../headless-runner-c/README.md#example-1--vanilla-angband) and
-[Rust runner](../headless-runner-rust/README.md#prepare-a-specimen)
-walkthroughs. Put their absolute specimen paths in `c_specimen` and
-`rust_specimen`, then run from a new external work directory:
+[borg-rs specimen](../headless-runner-rust/README.md#borg-rs-specimen-m1)
+walkthroughs. See [Run the borg-rs specimen](../headless-runner-rust/README.md#run-the-borg-rs-specimen)
+for the Rust runner's output fields and units. Put the absolute specimen paths
+in `c_specimen` and `rust_specimen`, then run from a new external work directory:
 
 ```sh
 work=$(mktemp -d /tmp/zoo-runner-outputs.XXXXXXXX)
