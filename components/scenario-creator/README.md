@@ -170,18 +170,27 @@ x=11`; `cmp` confirms identical bytes. The run manifest identifies
 everything used:
 
 - game revisions: patched-borg-c `490e8aca0e194484863f4d799c7e373a167606ba`
-  and `8f4ea49e8bc783f41a8b859b893afd1437036946`, both on the official
-  Angband import `c14fa18b0c94c29904ce834f243a5d2af1152935`
+  and `8f4ea49e8bc783f41a8b859b893afd1437036946`, both declared in the
+  manifest with the official Angband import
+  `c14fa18b0c94c29904ce834f243a5d2af1152935` as their upstream revision
 - Borg revisions: patched-borg-c at the same two commits (the `fix`
   build adds exactly the tracked-health carry `0147`)
 - observer: `killpower-662/saveplay` from angband-scenarios
   `42292ec145c7a7c1b1358ef42a28c7369c84382e`, recompiled per build;
   configuration `borg.txt` SHA-256
   `ffd2a2dc635bd7afd08e5cfa4dcaf5c039eb01774ba83ce462ceac846477c57c`
-- binaries: `angband` SHA-256 `287003f6fdfe1cfba224df547fe57ba4c2dd86d1ed56f5837564a6c2c209a01c`
-  (base) and `f7565254baafe0eaca6e887d48a3bf17b646c2849224461279d0a9a059bc5904`
-  (fix); observer binaries `1ffb008cf8ca20ff46ef37b9326fe3fb2eb131991199bac5053929405b80904e`
-  and `4ba3cab990f34fc2317b0ca94d01a53e290b50dadf963b8ed2db7ff2ed1cc08d`
+- binaries: `angband` SHA-256 `2dd381a259886ea27fcde2b68253e7558a135bc953e56bb2d45419de954d3642`
+  (base) and `1a1ae275668cbc9a2f50ad7caf42cd46e8ba13493285524a3e66682cdf998798`
+  (fix); observer binaries `2a20ad8415da9ff519e9da3a631d35f403435915219f5d2f5df6c839b94033d3`
+  and `90b3eeaf23b1f0781fd0283c291545777b24a9a856c880eecf7cc81f3f9ecb28`
+- the pinned source tree each observer was compiled from: each build
+  receipt pins all 696 files under its exported `src/` tree, and every
+  comparison verifies them before generating or observing anything
+
+The same qualification was also run at the first review head
+(`c8b33dcb`) and reproduced independently by the reviewer on Debian GCC
+12.2.0 and CMake 3.31.6: the executable hashes are build-specific, but
+every save hash above is toolchain-independent and matched exactly.
 
 ### 3 · Edit a parameter and regenerate
 
@@ -235,6 +244,27 @@ prepared from 'angband', but the scenario pins 'patched-borg-c'. Prepare a
 build from patched-borg-c
 ```
 
+A tampered build is rejected the same way. The observer compiles from
+the build's exported source tree, so the receipt pins all files under
+that tree (696 for each pinned build) and every comparison verifies
+them first. Edit one line of the base build's Borg source after
+prepare — for example `kill->power = (m_ptr->maxhp * pct) / 100;` to
+`kill->power = m_ptr->hp;` in `source/src/borg/borg-flow-kill.c`, the
+tracked-health defect itself — and run the comparison again:
+
+```text
+scenario-creator: .../base-build/source/src/borg/borg-flow-kill.c is
+missing or changed since prepare. The fixture programs compile from this
+tree; prepare a fresh build to change it
+```
+
+Exit 2, no attempt created, the generated saves and the toolkit fixture
+unchanged. Without the check that edit would have changed what the
+comparison measures while the receipt still certified the pinned
+revision. Restoring the file and re-running passes again; a patched-borg-c
+build at any other revision is rejected with its identity and the
+pinned revision.
+
 An incompatible input is identified the same way. Take the generated
 `killpower662-two.sav`, change the first block's savefile version in a
 copy (byte 24, as a save from an engine version this build cannot load
@@ -248,10 +278,12 @@ would), and observe it:
 The observer's engine rejects the load (`SETUPFAIL load` in the log),
 the command exits 2 with "the build rejected the save", and the
 attempt's `result.json` records `load_rejected: true` and
-`save_copy_unchanged: true`. After both rejections the toolkit's
-fixture tree and every generated save were re-hashed and unchanged
-(`2f85430f...` above); the disposable copy is quarantined in its own
-attempt directory.
+`save_copy_unchanged: true`. A fixture that cannot set up after a
+successful load is reported separately: `observe` exits 1 with the
+observer's own `SETUPFAIL` reason instead of blaming the save. After
+every rejection the toolkit's fixture tree and each generated save were
+re-hashed and unchanged (`2f85430f...` above); the disposable copy is
+quarantined in its own attempt directory.
 
 ## Offline and read-only checks
 
