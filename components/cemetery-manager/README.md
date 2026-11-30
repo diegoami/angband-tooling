@@ -26,17 +26,20 @@ reports them on stderr.
 
 ## Dossier inputs
 
-Supply a finalized C runner `angband-tooling/run/v1` `fresh_run` attempt
+Supply a finalized C runner `angband-tooling/run/v1` `fresh_run` or `record` attempt
 whose `outcome.status` is `death`, plus the Markdown made from that attempt
-by `death-report`. The report is retained as supplied. The caller is
-responsible for pairing it with the correct attempt.
+by `death-report`. The report is retained as supplied. Pair it with the
+correct attempt. The importer recognizes the schema, producer and
+operation across runner versions. The compatibility table records the
+versions and input combinations exercised.
 
 - The manager retains the original run manifest, native observer result,
   harness log, terminal log, observer trace, and terminal frame stream
   where available. It uses the artifact paths declared in the manifest
   or the C producer's standard paths. It also picks up the observer's
   named saves (`start.save`, `recent.save`, `autosave.save`, and
-  `final.save` under `native/`) and files in `native/save/`.
+  `final.save` under `native/`) and regular files directly in `native/save/`. Nested directories and other
+  non-file entries in that folder are skipped.
 - Use repeatable `--save PATH`, `--recording PATH`, and `--log PATH` for
   additional files. Each option retains the source basename within its
   attachment role. Use distinct basenames within each role. Saves,
@@ -74,6 +77,9 @@ hidden staging directory, writes the manifest, and publishes the completed
 directory in one rename. Concurrent imports serialize publication. An
 interrupted writer can leave a hidden `.import-*` directory. It is invisible
 to list and get and can be removed after the importing process has stopped.
+Staging and published case directories are owner-only (mode `0700` before
+the umask). This controls access to the dossier, including saves and logs.
+Files and nested directories inside the case use the process umask.
 Move the whole cemetery directory to relocate it. All retained paths are
 relative, and the original source paths are needed only at import time.
 
@@ -128,3 +134,16 @@ sha256sum -c sources.sha256
 The expected result is one case with the same ID before and after the
 duplicate, relocation, and conflict. The case retains six files. The
 harness log, observer trace, and build receipt appear as optional gaps.
+
+
+Run the public CLI suite from the repository root:
+
+```sh
+python3 -B components/cemetery-manager/test_cemetery_manager.py
+```
+
+The suite copies the commands to a read-only toolkit directory and supplies
+only Python on its PATH. It also checks a synthetic 0.4.0 `record` manifest
+that follows the C runner's envelope and declares a terminal frame file.
+The recording is kept byte for byte and the archived provenance identifies
+the original frame format.

@@ -38,7 +38,7 @@ a separate action.
 
 The attempt must have a `manifest.json` with schema
 `angband-tooling/run/v1`, tool ID `headless-runner-c`, operation
-`fresh_run` and a recorded `outcome.status`. The command produces a report
+`fresh_run` or `record` and a recorded `outcome.status`. The command produces a report
 for `death`. It checks the status before opening any optional artifact or
 creating output.
 
@@ -86,6 +86,6 @@ the reduced fixture and its original C runner 0.3.1 attempt, including an
 external run with the toolkit and input read-only. The test suite checks
 read-only operation and, where `strace` and `ptrace` are available, file,
 process and network calls. Other combinations that declare the supported
-C format can be summarized with an untested-compatibility note in the
-report. Other producers and historical formats need their own fixtures
+C format, including `record`, can be summarized with an
+untested-compatibility note in the report. Other producers and historical formats need their own fixtures
 and qualification.

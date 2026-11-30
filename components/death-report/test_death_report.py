@@ -161,7 +161,7 @@ class DeathReportTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         content = self.output.read_text(encoding="utf-8")
         self.assertIn("| Borg | patched-borg-c | manifest.json |", content)
-        self.assertIn("Compatibility for this runner version, Borg, and engine combination is untested.", content)
+        self.assertIn("Compatibility for this runner version, operation, Borg, and engine combination is untested.", content)
         self.assertIn("| Dungeon depth at death (levels) | 7 | native/result.json |", content)
 
     def test_native_reference_cannot_escape_attempt(self):

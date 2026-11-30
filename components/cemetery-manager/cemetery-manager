@@ -26,7 +26,7 @@ RUN_ARTIFACTS = {
 }
 PROVENANCE_FIELDS = (
     "attempt", "schema", "tool", "operation", "borg", "engine", "adapter",
-    "build", "seed", "configuration", "outcome",
+    "build", "seed", "configuration", "recording", "outcome",
 )
 
 
@@ -96,9 +96,9 @@ def dossier(args, attempt, report, staging):
     outcome = run.get("outcome")
     if (
         run.get("schema") != RUN_SCHEMA or not isinstance(tool, dict)
-        or tool.get("id") != "headless-runner-c" or run.get("operation") != "fresh_run"
+        or tool.get("id") != "headless-runner-c" or run.get("operation") not in ("fresh_run", "record")
     ):
-        raise ValueError(f"Import requires a headless-runner-c fresh_run with schema {RUN_SCHEMA}")
+        raise ValueError(f"Import requires a headless-runner-c fresh_run or record with schema {RUN_SCHEMA}")
     if not isinstance(outcome, dict) or outcome.get("status") != "death":
         raise ValueError("Import requires a recorded death in manifest.json outcome.status")
     artifacts = run.get("artifacts", {})
@@ -119,7 +119,7 @@ def dossier(args, attempt, report, staging):
     saves = [f"native/{name}.save" for name in ("start", "recent", "autosave", "final")]
     save_dir = attempt_file(attempt, "native/save")
     if save_dir.exists():
-        saves.extend(f"native/save/{path.name}" for path in sorted(save_dir.iterdir()))
+        saves.extend(f"native/save/{path.name}" for path in sorted(save_dir.iterdir()) if path.is_file())
     for reference in saves:
         source = attempt_file(attempt, reference)
         if regular_file(source, optional=True):

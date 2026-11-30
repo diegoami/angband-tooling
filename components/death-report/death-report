@@ -141,11 +141,11 @@ def report(attempt, manifest, outcome):
         "Retain the original attempt and build receipt for provenance.", "",
     ]
     combination = (
-        object_fields(manifest.get("tool")).get("version"),
+        object_fields(manifest.get("tool")).get("version"), manifest.get("operation"),
         borg.get("id"), borg.get("revision"), engine.get("id"), engine.get("revision"),
     )
-    if combination != ("0.3.1", "original-c-borg", TESTED_VANILLA_REVISION, "angband", TESTED_VANILLA_REVISION):
-        lines.extend(["Compatibility for this runner version, Borg, and engine combination is untested.", ""])
+    if combination != ("0.3.1", "fresh_run", "original-c-borg", TESTED_VANILLA_REVISION, "angband", TESTED_VANILLA_REVISION):
+        lines.extend(["Compatibility for this runner version, operation, Borg, and engine combination is untested.", ""])
     for heading, rows in (("Run identity", identity), ("Final observations", observations)):
         lines.extend([f"## {heading}", "", "| Field | Value | Source |", "| --- | --- | --- |"])
         for label, value, source in rows:
@@ -199,9 +199,9 @@ def main():
         if (
             manifest.get("schema") != SCHEMA
             or object_fields(manifest.get("tool")).get("id") != "headless-runner-c"
-            or manifest.get("operation") != "fresh_run"
+            or manifest.get("operation") not in ("fresh_run", "record")
         ):
-            raise ValueError(f"Offline death reporting requires a headless-runner-c fresh_run with schema {SCHEMA}")
+            raise ValueError(f"Offline death reporting requires a headless-runner-c fresh_run or record with schema {SCHEMA}")
         outcome = object_fields(manifest.get("outcome"))
         status = text(outcome.get("status"))
         if status in NON_DEATH:
