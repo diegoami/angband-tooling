@@ -1,0 +1,338 @@
+{
+  "schema": "angband-tooling/scenario/v1",
+  "name": "killpower-662",
+  "issue": "https://github.com/diegoami/neo-angband-tracker/issues/662",
+  "provenance": {
+    "scenario_repository": "https://github.com/diegoami/angband-scenarios",
+    "scenario_revision": "42292ec145c7a7c1b1358ef42a28c7369c84382e",
+    "scenario_path": "killpower-662",
+    "config_repository": "https://github.com/diegoami/neo-angband-tracker",
+    "config_revision": "753c2969f1c4fd445561332e5d2666bac7326112",
+    "config_path": "docs/audit/c-reports/killpower-662/profile/borg.txt"
+  },
+  "repositories": {
+    "patched-borg-c": "https://github.com/diegoami/patched-borg-c"
+  },
+  "builds": {
+    "base": {
+      "repository": "patched-borg-c",
+      "revision": "490e8aca0e194484863f4d799c7e373a167606ba"
+    },
+    "fix": {
+      "repository": "patched-borg-c",
+      "revision": "8f4ea49e8bc783f41a8b859b893afd1437036946"
+    }
+  },
+  "generator": "base",
+  "borg_config": "borg.txt",
+  "cases": {
+    "cross": {
+      "save": "killpower662-cross.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^TURN 2 x=11 flowed=1 keys=1 sequence=6$",
+            "^OUTCOME crossed=0 cast=0 x=11$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^TURN 2 x=11 flowed=1 keys=12 sequence=\\*p366665maa5$",
+            "^OUTCOME crossed=0 cast=1 x=11$"
+          ]
+        }
+      }
+    },
+    "cross-full": {
+      "save": "killpower662-cross-full.sav",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^TURN 2 x=11 flowed=1 keys=12 sequence=\\*p366665maa5$",
+            "^OUTCOME crossed=0 cast=1 x=11$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^TURN 2 x=11 flowed=1 keys=12 sequence=\\*p366665maa5$",
+            "^OUTCOME crossed=0 cast=1 x=11$"
+          ]
+        }
+      }
+    },
+    "shoot": {
+      "save": "killpower662-shoot.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^DECISION acted=0 keys=0 sequence=$",
+            "^OUTCOME acted=0 cast_spell=0$",
+            "KILLINFO .*game_hp=1 borg_power=0 .*attack_cap=0$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^DECISION acted=1 keys=10 sequence=\\*p6665maa5$",
+            "^OUTCOME acted=1 cast_spell=1$",
+            "KILLINFO .*game_hp=1 borg_power=1 .*attack_cap=2$"
+          ]
+        }
+      }
+    },
+    "shoot-full": {
+      "save": "killpower662-shoot-full.sav",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^DECISION acted=1 keys=10 sequence=\\*p6665maa5$",
+            "^OUTCOME acted=1 cast_spell=1$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^DECISION acted=1 keys=10 sequence=\\*p6665maa5$",
+            "^OUTCOME acted=1 cast_spell=1$"
+          ]
+        }
+      }
+    },
+    "one": {
+      "save": "killpower662-one.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME power_ok=0 borg_power=0$",
+            "KILLINFO .*game_hp=1 borg_power=0 .*attack_cap=0$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME power_ok=1 borg_power=1$",
+            "KILLINFO .*game_hp=1 borg_power=1 .*attack_cap=2$"
+          ]
+        }
+      }
+    },
+    "two": {
+      "save": "killpower662-two.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME power_ok=0 borg_power=1$",
+            "KILLINFO .*game_hp=2 borg_power=1 .*attack_cap=2$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME power_ok=1 borg_power=2$",
+            "KILLINFO .*game_hp=2 borg_power=2 .*attack_cap=4$"
+          ]
+        }
+      }
+    },
+    "full": {
+      "save": "killpower662-full.sav",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME power_ok=1 borg_power=\\d+$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME power_ok=1 borg_power=\\d+$"
+          ]
+        }
+      }
+    },
+    "zero": {
+      "save": "killpower662-zero.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME power_ok=0 borg_power=0$",
+            "STATE power_ok=0 borg_power=0 bar_power=1 game_hp=0$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME power_ok=1 borg_power=1$",
+            "STATE power_ok=1 borg_power=1 bar_power=1 game_hp=0$"
+          ]
+        }
+      }
+    },
+    "live-cross": {
+      "save": "killpower662-live-cross.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME died=1 paralyzed=1 eye_killed=0$",
+            "^STATE live .*killer=a floating eye ",
+            "The floating eye gazes at you\\."
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME died=0 paralyzed=0 eye_killed=1$",
+            "# Casting Magic Missile",
+            "The floating eye dies\\."
+          ]
+        }
+      }
+    },
+    "live-cross-full": {
+      "save": "killpower662-live-cross-full.sav",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME died=0 paralyzed=0 eye_killed=1$",
+            "# Casting Magic Missile"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME died=0 paralyzed=0 eye_killed=1$",
+            "# Casting Magic Missile"
+          ]
+        }
+      }
+    },
+    "shoot-hp0": {
+      "save": "killpower662-shoot-hp0.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "KILLINFO .*maxhp=9 game_hp=0 borg_power=0 ",
+            "^DECISION acted=0 keys=0 sequence=$"
+          ]
+        },
+        "fix": {
+          "passed": 0,
+          "matches": [
+            "KILLINFO .*maxhp=9 game_hp=0 borg_power=0 ",
+            "^DECISION acted=0 keys=0 sequence=$"
+          ]
+        }
+      }
+    },
+    "live-cross-hp0": {
+      "save": "killpower662-live-cross-hp0.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME died=1 paralyzed=1 eye_killed=0$",
+            "^STATE live .*killer=a floating eye ",
+            "The floating eye gazes at you\\."
+          ]
+        },
+        "fix": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME died=1 paralyzed=1 eye_killed=0$",
+            "^STATE live .*killer=a floating eye ",
+            "The floating eye gazes at you\\."
+          ]
+        }
+      }
+    },
+    "play-cross": {
+      "save": "killpower662-play-cross.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME died=1 paralyzed=1 eye_killed=0$",
+            "^STATE live .*killer=a floating eye ",
+            "The floating eye gazes at you\\."
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME died=0 paralyzed=0 eye_killed=1$",
+            "# Casting Magic Missile",
+            "The floating eye dies\\."
+          ]
+        }
+      }
+    },
+    "dragon-sleep": {
+      "save": "killpower662-dragon-sleep.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "KILLINFO .*race=baby blue dragon .*game_hp=1 borg_power=0 ",
+            "^DECISION acted=0 keys=0 sequence=$"
+          ]
+        },
+        "fix": {
+          "passed": 0,
+          "matches": [
+            "KILLINFO .*race=baby blue dragon .*game_hp=1 borg_power=10 ",
+            "^DECISION acted=0 keys=0 sequence=$"
+          ]
+        }
+      }
+    },
+    "dragon-awake": {
+      "save": "killpower662-dragon-awake.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "KILLINFO .*race=baby blue dragon .*game_hp=1 borg_power=0 ",
+            "^DECISION acted=0 keys=0 sequence=$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "KILLINFO .*race=baby blue dragon .*game_hp=1 borg_power=10 ",
+            "^DECISION acted=1 keys=10 sequence=\\*p6665maa5$"
+          ]
+        }
+      }
+    }
+  },
+  "identical_logs": [
+    [
+      "base",
+      "fix",
+      "full"
+    ],
+    [
+      "base",
+      "fix",
+      "shoot-full"
+    ],
+    [
+      "base",
+      "fix",
+      "cross-full"
+    ]
+  ]
+}

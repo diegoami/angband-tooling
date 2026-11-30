@@ -1,0 +1,70 @@
+# Attribution
+
+## Scenario fixture
+
+The bundled `killpower-662` scenario was extracted from historical
+project sources into this repository so a clean toolkit checkout needs
+neither of them at runtime:
+
+- Fixture programs `savegen.c` and `saveplay.c` and the scenario notes
+  are from [diegoami/angband-scenarios](https://github.com/diegoami/angband-scenarios)
+  at `42292ec145c7a7c1b1358ef42a28c7369c84382e`, path `killpower-662/`.
+  Their contents are unchanged.
+- The Borg configuration `borg.txt` is from
+  [diegoami/neo-angband-tracker](https://github.com/diegoami/neo-angband-tracker)
+  at `753c2969f1c4fd445561332e5d2666bac7326112`, path
+  `docs/audit/c-reports/killpower-662/profile/borg.txt`. Its content is
+  unchanged.
+- The manifest `scenario.json` is a documented adaptation of the source
+  package's manifest: build pins were moved from the tracker revisions
+  to the pinned-borg-c consumer revisions, the `zero` build and its
+  entries were dropped, the `cross` base expectation was pinned to the
+  measured product behaviour, and `borg_config` points at the bundled
+  file. The fixture README records each adaptation.
+
+The source issue is
+[neo-angband-tracker#662](https://github.com/dieami/neo-angband-tracker/issues/662).
+Both repositories are historical sources; the finished workflow needs
+only the pinned game repository.
+
+## Runner
+
+The `scenario-creator` runner is adapted from
+[diegoami/angband-scenario-creator](https://github.com/diegoami/angband-scenario-creator)
+at `7673c88a27e1b3313aea2a4cd060a52185198604` (`scenario.py` and
+`scenario-targets.cmake`), and from the pinned saved-scenario verifier
+`tools/verify-killpower-662.py` in
+[diegoami/patched-borg-c](https://github.com/diegoami/patched-borg-c)
+(the carried-fix measurement at
+[8f4ea49e8](https://github.com/diegoami/patched-borg-c/commit/8f4ea49e8bc783f41a8b859b893afd1437036946)).
+The retained mechanics: the manifest structure (cases, per-build
+expectations, byte-identical log comparisons), the generation-then-
+disposable-copy flow with save hash checks, the `SCENARIO_PROFILE`,
+`SCENARIO_MODE` and `SCENARIO_SAVE` fixture contract, the CMake fixture
+targets, and the expectation that an observer must not modify its save
+copy. The runner was rewritten for this toolkit: builds are prepared
+offline from permitted repositories with receipts instead of exporting
+tracker worktrees, fixture programs are recompiled per scenario against
+a prepared build, scenarios resolve by name or filesystem path, outputs
+go to a caller-selected external root with unique attempts, and
+incompatible targets and inputs are rejected with exit 2 before any
+launch.
+
+## Licenses
+
+The fixture programs, the Borg configuration, the scenario-targets CMake
+fragment and the game sources they compile against are derivative works
+of Angband and its Borg, distributed under the terms of the
+[copying notice](fixtures/killpower-662/COPYING.rst) and the
+[GPL version 2](fixtures/killpower-662/GPL-2.0.txt). The license texts
+shipped with the fixture are Angband's own. The scenario repositories
+above do not carry a separate license file; their content is Angband
+evidence tooling. Each selected game's source and data remain under its
+own license.
+
+## Update ownership
+
+The scenario-creator maintainers own adapter updates: validating fresh
+scenario fixtures, extending the manifest schema compatibly, and
+qualifying new pinned builds and repositories for the comparison
+operation. New scenario pins require their own compatibility evidence.
