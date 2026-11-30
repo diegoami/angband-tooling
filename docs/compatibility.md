@@ -25,6 +25,9 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | Offline frame dump (`--turn --dump`) | Toolkit-authored fixture in the legacy native C Borg format | No engine required | Legacy `frames.jsonl` or `frames.jsonl.gz`, one full terminal frame followed by a cell delta | — | Verified for exact and between-turn seeks from read-only inputs. A delta-first stream is rejected. [Fixture and reproduction](../components/legacy-c-frame-viewer/README.md#milestone-1) |
 | Interactive offline viewing | Legacy native C Borg recordings | No engine required | Terminal frames, colors and optional panels | — | Untested |
 | Verified replay | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched executable, data, configuration and streams | — | Untested |
+| Scenario comparison | patched-borg-c `490e8aca0e194484863f4d799c7e373a167606ba` (before) and `8f4ea49e8bc783f41a8b859b893afd1437036946` (after, adding the tracked-health carry `0147`) | Angband in the patched-borg-c product tree at the same revisions, official import `c14fa18b0c94c29904ce834f243a5d2af1152935` | Bundled `killpower-662` fixture: `savegen.c` and `saveplay.c` from angband-scenarios `42292ec145c7a7c1b1358ef42a28c7369c84382e`, `borg.txt` from the tracker `753c2969f1c4fd445561332e5d2666bac7326112`, scenario build receipts | — | Verified: one generation per case, recorded save hashes, disposable copies of identical bytes, 30/30 observations (15 cases × 2 builds) and three byte-identical full-health controls. [Reproduction](../components/scenario-creator/README.md#milestone-1-qualification) |
+| Scenario observation (`observe`) | patched-borg-c `8f4ea49e8bc783f41a8b859b893afd1437036946` | Angband in the patched-borg-c product tree at the same revision | The same fixture observer on a caller-supplied savefile | — | Verified: loads the generated save; a savefile whose block version the engine cannot load is rejected with exit 2 and the original bytes stay intact |
+| Scenario comparison | angband (original C Borg) build, or patched-borg-c at any other revision, offered as a scenario build | — | Manifest declares the two patched-borg-c pins above | — | Unsupported combination. Exit 2 naming the affected target, its repository and revision, and the pinned revision, before output creation. |
 | Human takeover | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched build, checkpoint/save and interactive frontend | — | Untested |
 
 The original C Borg and patched-borg-c fresh runs were verified on Linux
@@ -37,6 +40,13 @@ Rust 1.100.1 and CMake 4.4.5. Its independent review reproduced the offline
 build, exact-tick run and selector rejection on Linux x86-64 with Debian GCC
 12.2.0, Rust 1.100.1 and CMake 3.25.1.
 [Rust runner review at `184c50e`](https://github.com/diegoami/angband-tooling/pull/13#issuecomment-7277006985)
+
+The scenario comparison was verified on Linux x86-64 with Ubuntu GCC 15.2.0,
+CMake 4.2.3, Make 4.4.1 and Python 3.14.4, run from an unrelated directory
+with a read-only toolkit checkout and builds fetched from the permitted
+patched-borg-c and angband repositories. Each scenario build used its own
+exported source tree, and the fixture programs were recompiled per build
+from the bundled scenario sources.
 
 The Reborn implementation build used Linux x86-64, Debian GCC 14.2.0,
 Rust 1.100.1, and CMake 4.4.5. Independent reproduction on Linux x86-64
@@ -66,3 +76,10 @@ fetching disabled. The run manifest records the hash of the actual executable.
 | Rust runner M2 Reborn build (Linux x86-64, Debian GCC 14.2.0, Rust 1.100.1, CMake 4.4.5) | Executable SHA-256 |
 | --- | --- |
 | borg-reborn-rs with its `reborn` core and `borgh` fresh-run harness | `c738afb9db63dbe4aa47d9fd3b2a1f3212b620c925a489f969fa69ae4d210594` |
+
+| Scenario Creator M1 qualification build (Linux x86-64, Ubuntu GCC 15.2.0, CMake 4.2.3) | Executable SHA-256 |
+| --- | --- |
+| patched-borg-c `490e8aca0` `angband` (before) | `287003f6fdfe1cfba224df547fe57ba4c2dd86d1ed56f5837564a6c2c209a01c` |
+| patched-borg-c `8f4ea49e8` `angband` (after) | `f7565254baafe0eaca6e887d48a3bf17b646c2849224461279d0a9a059bc5904` |
+| `killpower-662/saveplay` observer recompiled on the before build | `1ffb008cf8ca20ff46ef37b9326fe3fb2eb131991199bac5053929405b80904e` |
+| `killpower-662/saveplay` observer recompiled on the after build | `4ba3cab990f34fc2317b0ca94d01a53e290b50dadf963b8ed2db7ff2ed1cc08d` |

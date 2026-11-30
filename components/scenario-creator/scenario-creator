@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -389,6 +388,8 @@ def compare(args):
     missing = sorted(set(manifest["builds"]) - set(builds))
     if missing:
         raise ValueError(f"Missing builds for this scenario: {', '.join(missing)}")
+    for label, path in builds.items():
+        outside_toolkit(path)
     receipts = {}
     for label, path in builds.items():
         receipts[label] = check_build(path, label, manifest)
@@ -480,7 +481,9 @@ def compare(args):
 
     comparisons = []
     for first, second, mode in manifest.get("identical_logs", []):
-        if mode not in selected or first not in builds or second not in builds:
+        if (mode not in selected or first not in builds or second not in builds
+                or not rows.get(mode) or first not in rows[mode]
+                or second not in rows[mode]):
             continue
         first_log = attempt / rows[mode][first]["log"]
         second_log = attempt / rows[mode][second]["log"]
@@ -551,6 +554,7 @@ def observe(args):
         raise ValueError(f"--build {args.build!r}: scenario {manifest['name']} declares builds "
                          + ", ".join(sorted(manifest["builds"])))
     build = Path(path).resolve()
+    outside_toolkit(build)
     receipt, receipt_digest = check_build(build, label, manifest)
     save = Path(args.save).resolve()
     if not save.is_file():
