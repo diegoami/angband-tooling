@@ -62,8 +62,8 @@ M1 reads `fresh_run` manifests in `angband-tooling/run/v1` from
 appear in the **Unsupported** count.
 See the [compatibility table](../../docs/compatibility.md) for the
 producer revisions exercised on real outputs. Neo and legacy JSONL need
-separate format qualification. Seed-suite launching and paired comparisons
-belong to a later milestone.
+separate format qualification. The [native C pilot](../zoo-suite/README.md)
+uses this report and documents which comparisons its results support.
 
 ## Verify the fixture
 

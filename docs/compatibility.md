@@ -21,7 +21,8 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | Play a restored copy | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | Native `SaveVNLA`, matching game data and curses frontend | — | Verified for the M1 fixture. Loaded its level 1 Human Warrior in town and descended to 50 feet. [Build and observations](../components/save-manager/README.md#play-the-restored-copy) |
 | Play a restored copy | Other implementations or revisions | Other builds or game data | Native `SaveVNLA` | — | Untested |
 | Save Manager file operations | Any | Any | Legacy save formats or variant headers other than `SaveVNLA` | — | Unsupported in M1 |
-| Offline Zoo statistics | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | C runner 0.4.0 `angband-tooling/run/v1`, `fresh_run` | Absolute engine ticks | Verified with 2 real attempts (1 death, 1 tick cap). [Zoo statistics M1 evidence](../components/zoo-report/README.md#runner-output-qualification) |
+| Offline Zoo statistics | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | C runner 0.4.0 `angband-tooling/run/v1`, `fresh_run` | Absolute engine ticks | Verified with 2 M1 attempts (1 death, 1 tick cap) and 2 pilot attempts (2 tick caps). [Zoo statistics M1 evidence](../components/zoo-report/README.md#runner-output-qualification) · [Zoo native C pilot evidence](../components/zoo-suite/README.md#local-qualification) |
+| Offline Zoo statistics | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) at the same commit | C runner 0.4.0 `angband-tooling/run/v1`, `fresh_run` | Absolute engine ticks | Verified with 2 real attempts (2 tick caps). [Zoo native C pilot evidence](../components/zoo-suite/README.md#local-qualification) |
 | Offline Zoo statistics | borg-rs `d75e17a5ae743114c9b745934d36721800216f45` | Angband in borg-rs `5e6cd07565d145d8d5044d4c31536318ba38f785`, tree `3ea7a65540064ba31fca43b12aee1b0d070b8f7f` | Rust runner 0.1.0 `angband-tooling/run/v1`, `fresh_run` | Absolute engine ticks | Verified with 2 real attempts (2 tick caps). [Zoo statistics M1 evidence](../components/zoo-report/README.md#runner-output-qualification) |
 | Offline Zoo statistics | borg-reborn-rs `c75c62e6f7dc5275136cfbfb9799795eacf4baec`, core `reborn` | Angband integration at the same commit, tree `061ad3b43f0c8766b426e4fd37cb384be575eb52` | Rust runner 0.2.0 `angband-tooling/run/v1`, `fresh_run` | Absolute engine ticks | Accepted by the v1 reader. Real-output qualification is pending. |
 | Offline Zoo statistics | Neo Borgs and historical Zoo producers | Varies by producer | Neo manifests and legacy Zoo JSONL | — | Outside M1 input support |
@@ -90,6 +91,11 @@ fetching disabled. The run manifest records the hash of the actual executable.
 | Rust runner M2 Reborn build (Linux x86-64, Debian GCC 14.2.0, Rust 1.100.1, CMake 4.4.5) | Executable SHA-256 |
 | --- | --- |
 | borg-reborn-rs with its `reborn` core and `borgh` fresh-run harness | `c738afb9db63dbe4aa47d9fd3b2a1f3212b620c925a489f969fa69ae4d210594` |
+
+| Zoo native C pilot build (Linux x86-64, GCC 14.2.0, CMake 4.4.5) | Build receipt SHA-256 | Executable SHA-256 |
+| --- | --- | --- |
+| Original C Borg | `4df5590e4c7152212bfb6e8836cecab5cfa7778f3cdd6ab6d81866b18b66744d` | `853e7a841b4b4a9f112f6957ba5d892a57f0958363e00f7a6f0b2b77b87434f1` |
+| patched-borg-c | `d22238308bb7c891ca2933505682c232bacde5a2cd4c51a6a6835527fcf9169d` | `83b11d7aaff3fb85a43acf0038d206e61e17719a1874ed36f9a971b0463eccde` |
 
 | Scenario Creator M1 qualification build (Linux x86-64, Ubuntu GCC 15.2.0, CMake 4.2.3) | Executable SHA-256 |
 | --- | --- |

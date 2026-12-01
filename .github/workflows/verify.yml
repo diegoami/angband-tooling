@@ -18,6 +18,8 @@ jobs:
           persist-credentials: false
       - name: Verify Zoo report counts
         run: python3 -B components/zoo-report/test_zoo_report.py
+      - name: Verify Zoo suite receipts and failure handling
+        run: python3 -B components/zoo-suite/test_zoo_suite.py
       - name: Test death reports
         run: python3 -B components/death-report/test_death_report.py
       - name: Test legacy frame viewing

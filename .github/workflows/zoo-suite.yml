@@ -1,0 +1,30 @@
+name: Zoo native C pilot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-c-pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake libx11-dev
+      - name: Run the pinned suite
+        id: suite
+        run: components/zoo-suite/zoo-suite --output-dir "$RUNNER_TEMP/zoo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Upload suite results
+        if: ${{ always() && steps.suite.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zoo-native-c-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/zoo-${{ github.run_id }}-${{ github.run_attempt }}/artifacts/
+          if-no-files-found: error
