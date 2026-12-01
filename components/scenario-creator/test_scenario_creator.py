@@ -95,9 +95,8 @@ class ScenarioCreatorTests(unittest.TestCase):
         self.unrelated.mkdir()
         self.bin_dir.mkdir()
         write_executable(self.bin_dir / "cmake", CMAKE_STUB)
-        flock = shutil.which("flock")
-        if flock:
-            (self.bin_dir / "flock").symlink_to(flock)
+        # No flock on PATH: the runner takes its lock with fcntl, so the
+        # comparison path must not need the external binary.
         self.scratch = root / "scratch"
         self.scratch.mkdir()
         self.runner = self.toolkit / "scenario-creator"
@@ -217,6 +216,23 @@ class ScenarioCreatorTests(unittest.TestCase):
         self.assertEqual(second.returncode, 0)
         results = sorted((self.work / "results").glob("attempt-*"))
         self.assertEqual(len(results), 2)
+
+    def test_concurrent_runs_share_the_build_pair(self):
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(self.run_stub) for _ in range(2)]
+            results = [future.result() for future in futures]
+        for result in results:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipts = [self.attempt_result(result) for result in results]
+        # Each run refreshed and observed with its own fixture copy under
+        # the shared lock, and recorded its own unique attempt.
+        self.assertEqual(len({r["attempt"] for r in receipts}), 2)
+        for receipt in receipts:
+            self.assertTrue(receipt["ok"])
+            self.assertEqual(
+                receipt["builds"]["base"]["fixture_sources_sha256"]["saveplay.c"],
+                receipt["builds"]["fix"]["fixture_sources_sha256"]["saveplay.c"])
 
     def test_run_case_filter(self):
         result = self.run_stub("--case", "alpha")

@@ -2,6 +2,8 @@
 """Generate native C scenario saves once and compare pinned builds on them."""
 
 import argparse
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import os
@@ -203,30 +205,48 @@ def check_build(build, label, manifest=None):
     return receipt, sha256(path)
 
 
+@contextmanager
+def locked():
+    """Hold the shared validation lock, the same one prepare builds under.
+
+    Taken with fcntl rather than an external flock binary, so comparisons
+    need no extra dependency.
+    """
+    descriptor = os.open(LOCK, os.O_CREAT | os.O_RDWR, 0o666)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
 def refresh_fixture(build, scenario, log, jobs):
     """Copy this scenario's fixture sources into the build and recompile them.
 
-    The copy-and-rebuild runs under the same lock prepare uses: the build
-    tree is shared between runs, and two scenarios refreshing one build
-    concurrently would otherwise observe with each other's fixture.
+    The copy, the rebuild and the hash reads run as one locked region: the
+    build tree is shared between runs, and two scenarios refreshing one
+    build concurrently would otherwise observe with each other's fixture.
     """
     fixture = Path(build) / "build" / "fixture"
-    for name in FIXTURE_SOURCES:
-        shutil.copyfile(scenario / name, fixture / name)
-        os.utime(fixture / name)
-    command = ["flock", LOCK, "cmake", "--build", str(Path(build) / "build"),
+    command = ["cmake", "--build", str(Path(build) / "build"),
                "--target", "scenario-savegen", "scenario-saveplay",
                "--parallel", str(jobs)]
-    with open(log, "w", encoding="utf-8") as stream:
-        result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=False)
-    if result.returncode:
-        raise ValueError(
-            f"The fixture sources did not compile against {build}. See {log}"
-        )
-    sources = {name: sha256(fixture / name) for name in FIXTURE_SOURCES}
-    binaries = {f"scenario-{phase}": sha256(Path(build) / "build" / "game"
-                                             / f"scenario-{phase}")
-                for phase in ("savegen", "saveplay")}
+    with locked():
+        for name in FIXTURE_SOURCES:
+            shutil.copyfile(scenario / name, fixture / name)
+            os.utime(fixture / name)
+        with open(log, "w", encoding="utf-8") as stream:
+            result = subprocess.run(command, stdout=stream,
+                                    stderr=subprocess.STDOUT, check=False)
+        if result.returncode:
+            raise ValueError(
+                f"The fixture sources did not compile against {build}. See {log}"
+            )
+        sources = {name: sha256(fixture / name) for name in FIXTURE_SOURCES}
+        binaries = {f"scenario-{phase}": sha256(Path(build) / "build" / "game"
+                                                 / f"scenario-{phase}")
+                    for phase in ("savegen", "saveplay")}
     return {"sources_sha256": sources, "binaries_sha256": binaries}
 
 
@@ -372,8 +392,9 @@ def prepare(args):
                          GIT_CEILING_DIRECTORIES=str(build))
         for label, command in zip(("configure", "build"), commands):
             with (build / f"{label}.log").open("w", encoding="utf-8") as log:
-                subprocess.run(["flock", LOCK, *command], cwd=build.parent, env=build_env,
-                               stdout=log, stderr=subprocess.STDOUT, check=True)
+                with locked():
+                    subprocess.run(command, cwd=build.parent, env=build_env,
+                                   stdout=log, stderr=subprocess.STDOUT, check=True)
         receipt["binaries_sha256"] = {
             "angband": sha256(build / "build" / "game" / "angband"),
         }
