@@ -124,4 +124,4 @@ counts were zero.
 
 The Original C Borg seed-42 cap reproduced the M1 count of 131 Borg
 decisions. [M1 qualification](../zoo-report/README.md#runner-output-qualification)
-· [Pilot build hashes](../../docs/compatibility.md#zoo-native-c-pilot-builds)
+· [Pilot build hashes](../../docs/compatibility.md)

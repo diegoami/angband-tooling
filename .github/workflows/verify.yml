@@ -24,3 +24,5 @@ jobs:
         run: python3 -B components/death-report/test_death_report.py
       - name: Test legacy frame viewing
         run: python3 -B components/legacy-c-frame-viewer/test_view_recorded_frames.py
+      - name: Test the scenario creator
+        run: python3 -B components/scenario-creator/test_scenario_creator.py

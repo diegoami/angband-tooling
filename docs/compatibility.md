@@ -36,6 +36,9 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | Offline cemetery import, list, and get | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | Markdown from death-report, C runner 0.3.1 fresh-run v1 death manifest, optional opaque attachments | — | Verified for the observed 0.3.1 fixture with synthetic attachments. A non-death attempt is rejected. [Reproduction](../components/cemetery-manager/README.md#reproduce-the-milestone) |
 | Offline death report and cemetery import, list, and get | Synthetic patched-borg-c death envelope using `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Synthetic Angband identity at the same revision | C runner 0.4.0 `record` run v1 shape and declared terminal frames | — | Verified with the [public CLI fixture suite](../components/cemetery-manager/README.md#reproduce-the-milestone). Live recorded-death output is untested. |
 | Verified replay | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched executable, data, configuration and streams | — | Untested |
+| Scenario comparison | patched-borg-c `490e8aca0e194484863f4d799c7e373a167606ba` (before) and `8f4ea49e8bc783f41a8b859b893afd1437036946` (after, adding the tracked-health carry `0147`) | Angband in the patched-borg-c product tree at the same revisions, official import `c14fa18b0c94c29904ce834f243a5d2af1152935` | Bundled `killpower-662` fixture: `savegen.c` and `saveplay.c` from angband-scenarios `42292ec145c7a7c1b1358ef42a28c7369c84382e`, `borg.txt` from the tracker `753c2969f1c4fd445561332e5d2666bac7326112`, scenario build receipts pinning the exported source tree | — | Verified: one generation per case, recorded save hashes, disposable copies of identical bytes, 30/30 observations (15 cases × 2 builds) and three byte-identical full-health controls. [Reproduction](../components/scenario-creator/README.md#milestone-1-qualification) |
+| Scenario observation (`observe`) | patched-borg-c `8f4ea49e8bc783f41a8b859b893afd1437036946` | Angband in the patched-borg-c product tree at the same revision | The same fixture observer on a caller-supplied savefile | — | Verified: loads the generated save with the observer binary and fixture source hashes recorded; a savefile whose block version the engine cannot load is rejected with exit 2, a fixture setup failure with exit 1, and the original bytes stay intact |
+| Scenario comparison | angband (original C Borg) build, patched-borg-c at any other revision, or a build whose exported source tree changed after prepare, offered as a scenario build | — | Manifest declares the two patched-borg-c pins above; the receipt pins the source tree | — | Unsupported combination. Exit 2 naming the affected target, its repository and revision, the pinned revision, or the changed source file, before output creation. |
 | Human takeover | Each C Borg at its fresh-run pin | Corresponding Angband revision | Matched build, checkpoint/save and interactive frontend | — | Untested |
 
 The original C Borg and patched-borg-c fresh runs were verified on Linux
@@ -48,6 +51,17 @@ Rust 1.100.1 and CMake 4.4.5. Its independent review reproduced the offline
 build, exact-tick run and selector rejection on Linux x86-64 with Debian GCC
 12.2.0, Rust 1.100.1 and CMake 3.25.1.
 [Rust runner review at `184c50e`](https://github.com/diegoami/angband-tooling/pull/13#issuecomment-7277006985)
+
+The scenario comparison was verified on Linux x86-64 with Ubuntu GCC 15.2.0,
+CMake 4.2.3, Make 4.4.1 and Python 3.14.4, run from an unrelated directory
+with a read-only toolkit checkout and builds fetched from the permitted
+patched-borg-c and angband repositories. Each scenario build used its own
+exported source tree; the receipt pins every file under that tree and the
+comparison verifies them, so a post-prepare edit to the build's engine or
+Borg sources is rejected with exit 2 instead of measured. The same
+qualification ran at the first review head and was independently reproduced
+by the reviewer on Debian GCC 12.2.0 and CMake 3.31.6: the save hashes are
+toolchain-independent and matched exactly.
 
 The Reborn implementation build used Linux x86-64, Debian GCC 14.2.0,
 Rust 1.100.1, and CMake 4.4.5. Independent reproduction on Linux x86-64
@@ -78,12 +92,14 @@ fetching disabled. The run manifest records the hash of the actual executable.
 | --- | --- |
 | borg-reborn-rs with its `reborn` core and `borgh` fresh-run harness | `c738afb9db63dbe4aa47d9fd3b2a1f3212b620c925a489f969fa69ae4d210594` |
 
-### Zoo native C pilot builds
-
-The [local pilot](../components/zoo-suite/README.md#local-qualification)
-used Linux x86-64, GCC 14.2.0, and CMake 4.4.5.
-
-| Pilot build | Build receipt SHA-256 | Executable SHA-256 |
+| Zoo native C pilot build (Linux x86-64, GCC 14.2.0, CMake 4.4.5) | Build receipt SHA-256 | Executable SHA-256 |
 | --- | --- | --- |
 | Original C Borg | `4df5590e4c7152212bfb6e8836cecab5cfa7778f3cdd6ab6d81866b18b66744d` | `853e7a841b4b4a9f112f6957ba5d892a57f0958363e00f7a6f0b2b77b87434f1` |
 | patched-borg-c | `d22238308bb7c891ca2933505682c232bacde5a2cd4c51a6a6835527fcf9169d` | `83b11d7aaff3fb85a43acf0038d206e61e17719a1874ed36f9a971b0463eccde` |
+
+| Scenario Creator M1 qualification build (Linux x86-64, Ubuntu GCC 15.2.0, CMake 4.2.3) | Executable SHA-256 |
+| --- | --- |
+| patched-borg-c `490e8aca0` `angband` (before) | `2dd381a259886ea27fcde2b68253e7558a135bc953e56bb2d45419de954d3642` |
+| patched-borg-c `8f4ea49e8` `angband` (after) | `1a1ae275668cbc9a2f50ad7caf42cd46e8ba13493285524a3e66682cdf998798` |
+| `killpower-662/saveplay` observer recompiled on the before build | `2a20ad8415da9ff519e9da3a631d35f403435915219f5d2f5df6c839b94033d3` |
+| `killpower-662/saveplay` observer recompiled on the after build | `90b3eeaf23b1f0781fd0283c291545777b24a9a856c880eecf7cc81f3f9ecb28` |
