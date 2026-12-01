@@ -12,6 +12,7 @@ with `--borg` and a local, pinned build with `--specimen`.
 | [Legacy C frame viewer](components/legacy-c-frame-viewer/README.md) | Offline terminal frames from retained C recordings |
 | [headless-runner-rust](components/headless-runner-rust/README.md) | Seeded fresh runs with pinned borg-rs and borg-reborn-rs |
 | [zoo-report](components/zoo-report/README.md) | Offline attempt counts by Borg and exact build from C and Rust runner manifests |
+| [scenario-creator](components/scenario-creator/README.md) | Generated native C scenario saves compared on pinned before and after builds with controls and incompatible-target rejection |
 | headless-runner-neo | Planned for the original Neo Borg and Mandos |
 
 The [compatibility table](docs/compatibility.md) tracks evidence by operation,

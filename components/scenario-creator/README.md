@@ -1,0 +1,340 @@
+# scenario-creator
+
+Generate a native C scenario save once, record its hash, and compare what
+the Borg does with disposable copies of those identical bytes on two
+pinned game builds. Ships one editable scenario (`killpower-662`) with
+its generator, observer and pinned Borg configuration; accept more
+scenarios by filesystem path.
+
+## Install
+
+The component needs no build or package install: it is a Python CLI with
+a bundled scenario fixture. Copy it anywhere you like and put it on
+`PATH`, or invoke it by absolute path; the commands below work from a
+directory unrelated to your checkout.
+
+Running needs Python 3.12+. Preparing a build on Linux also needs Git, a
+C toolchain, CMake 3.12+ and Make. The comparison itself runs offline
+from prepared builds. The test frontend needs no display server and no
+X11 headers — the game builds with `-DSUPPORT_TEST_FRONTEND=ON` only.
+
+```sh
+toolkit=/absolute/path/to/angband-tooling
+work=/absolute/path/to/external-work
+```
+
+`$toolkit` is a read-only checkout in the walkthrough below. `$work` is
+a caller-selected ordinary directory holding every build, save, log and
+result. Nothing is written back into the checkout; delete `$work` when
+you are done. Every command that writes takes an explicit
+`--output-dir` (or `--build`) under `$work`, each attempt gets its own
+`attempt-*` directory, and the per-build fixture refresh takes the same
+lock as the build, so retries and concurrent runs sharing a build pair
+cannot overwrite one another.
+
+## The scenario
+
+`killpower-662` is extracted from the historical
+[angband-scenarios](https://github.com/diegoami/angband-scenarios) kit
+with its source configuration, and documents a real defect: the Borg
+tracked a wounded monster's power through a rounded percentage, so a
+floating eye at 1 hp was priced as **0 power** — nothing worth
+attacking. See the [fixture README](fixtures/killpower-662/README.md)
+for the case table, the before/after and control documentation, the
+editable parameters and the provenance of every file.
+
+The fixture manifest pins the two builds it compares:
+
+| Build | Repository | Revision |
+| --- | --- | --- |
+| `base` (before) | [patched-borg-c](https://github.com/diegoami/patched-borg-c) | `490e8aca0e194484863f4d799c7e373a167606ba` |
+| `fix` (after) | [patched-borg-c](https://github.com/diegoami/patched-borg-c) | `8f4ea49e8bc783f41a8b859b893afd1437036946` |
+
+Both are obtainable from a permitted Borg repository, and the difference
+between them is exactly the scenario's fix (the carried tracked-health
+patch). The manifest records which repository and revision each build
+must come from, and the runner rejects anything else.
+
+## Public commands
+
+```sh
+scenario-creator prepare [--repo patched-borg-c|angband] [--revision SHA]
+                         [--source DIR] [--jobs N] --build DIR
+```
+
+Fetches the pinned revision from the selected permitted repository (or a
+local checkout with `--source`, fetching disabled), exports it, compiles
+the game and the scenario fixture targets, and writes a `build.json`
+receipt recording the source pin, provenance, compiler, platform, and
+binary, game-data and **source-tree** hashes — the fixture programs
+compile from that exported tree, so every comparison first verifies the
+tree is still the prepared state; an edit under the build's `source/src`
+after prepare is rejected instead of measured. Omit `--revision` to
+build the repository's current HEAD. The build directory is reusable:
+the fixture programs are recompiled from the active scenario before
+every comparison, under the same lock as the build itself. A failed
+prepare leaves an incomplete build; remove the directory before
+retrying.
+
+```sh
+scenario-creator run --scenario NAME|PATH --build LABEL=DIR [--build ...]
+                     [--case MODE ...] [--timeout S] --output-dir ROOT
+```
+
+Validates every provided build against the manifest pins, generates each
+case's save **once** with the generator build, records the save's
+SHA-256, copies the identical bytes into a fresh profile per build, and
+runs the observer on each copy. Every observation must match the
+manifest's expected assertion count and log patterns, load the save, and
+leave its copy byte-identical. `identical_logs` entries require the two
+builds' raw logs to match byte for byte (the controls). The attempt's
+`result.json` (`angband-tooling/scenario-result/v1`) records the tool
+and observer identity, each build's repository, revisions, Borg and
+engine identity (including the manifest's upstream Angband revision),
+receipts, binary hashes, the fixture source hashes as compiled, the save
+hashes, every observation, and the comparisons. Exit 0 when everything
+passes, 1 on an expectation mismatch, 2 on a rejection before any
+launch.
+
+```sh
+scenario-creator observe --scenario NAME|PATH --build LABEL=DIR --mode MODE
+                         --save FILE --timeout S --output-dir ROOT
+```
+
+Runs the observer once on a disposable copy of an existing savefile —
+for probing a save you already have, and for checking that a build
+accepts it. Exit 0 when the save loads, 1 when the observer cannot set
+up (a fixture problem, reported with its `SETUPFAIL` reason), 2 when
+the engine rejects the save bytes. The result records the observer
+binary and fixture source hashes like the comparison does.
+
+## Milestone 1 qualification
+
+Run on Linux x86-64 with Python 3.14.4, GCC 15.2.0, CMake 4.2.3 and Make
+4.4.1, from `$work/unrelated` with a read-only toolkit checkout, builds
+fetched from the permitted remotes, and all output under `$work`.
+`runner` below is `$toolkit/components/scenario-creator/scenario-creator`.
+
+### 1 · Generate once, compare identical bytes
+
+```sh
+cd "$work/unrelated"
+"$runner" prepare --repo patched-borg-c --revision 490e8aca0e194484863f4d799c7e373a167606ba --build "$work/base-build" --jobs 8
+"$runner" prepare --repo patched-borg-c --revision 8f4ea49e8bc783f41a8b859b893afd1437036946 --build "$work/fix-build" --jobs 8
+"$runner" run --scenario killpower-662 \
+  --build "base=$work/base-build" --build "fix=$work/fix-build" \
+  --output-dir "$work/out"
+```
+
+All 30 observations (15 cases × 2 builds) passed and the run exited 0.
+The generator wrote each save once on the `base` build; the observers
+ran disposable copies of those exact bytes. The recorded hashes include:
+
+| Save | SHA-256 |
+| --- | --- |
+| `killpower662-cross.sav` | `7c2403313dd12d484968d5894c89bd4805f7861a5fecdeffec8a1e1cfb5f1935` |
+| `killpower662-cross-full.sav` | `0dfc52213bd92460a71e65d48c0eef0624229d38bedea884fc2752799ec76281` |
+| `killpower662-two.sav` | `2f85430fbb5b4613bdd9e5b3ffcfff88bd2ed44be2fde372dc0875fc5957da20` |
+
+The `cross` case shows the documented difference on the same bytes —
+the before build never prices the shot, the after build casts:
+
+```text
+logs/observe-base-cross.log   TURN 2 x=11 flowed=1 keys=1 sequence=6
+                              STATE crossed=0 cast=0 x=11 eye_hp=1
+                              OUTCOME crossed=0 cast=0 x=11
+logs/observe-fix-cross.log    TURN 2 x=11 flowed=1 keys=12 sequence=*p366665maa5
+                              STATE crossed=0 cast=1 x=11 eye_hp=1
+                              OUTCOME crossed=0 cast=1 x=11
+```
+
+The same witnesses hold in the other families: `shoot` (`acted=0
+cast_spell=0` before, `acted=1 cast_spell=1` with `*p6665maa5` after),
+`one`/`two`/`zero` (tracked power 0/1/0 before, 1/2/1 after) and
+`live-cross` (the before build's mage is paralysed and killed by the
+floating eye; the after build casts and is never gazed).
+
+### 2 · Control and identities
+
+The full-health controls are byte-identical between the two builds:
+
+```text
+base/fix/full: byte-identical
+base/fix/shoot-full: byte-identical
+base/fix/cross-full: byte-identical
+```
+
+`logs/observe-{base,fix}-cross-full.log` both show `TURN 2 x=11
+flowed=1 keys=12 sequence=*p366665maa5` and `OUTCOME crossed=0 cast=1
+x=11`; `cmp` confirms identical bytes. The run manifest identifies
+everything used:
+
+- game revisions: patched-borg-c `490e8aca0e194484863f4d799c7e373a167606ba`
+  and `8f4ea49e8bc783f41a8b859b893afd1437036946`, both declared in the
+  manifest with the official Angband import
+  `c14fa18b0c94c29904ce834f243a5d2af1152935` as their upstream revision
+- Borg revisions: patched-borg-c at the same two commits (the `fix`
+  build adds exactly the tracked-health carry `0147`)
+- observer: `killpower-662/saveplay` from angband-scenarios
+  `42292ec145c7a7c1b1358ef42a28c7369c84382e`, recompiled per build;
+  configuration `borg.txt` SHA-256
+  `ffd2a2dc635bd7afd08e5cfa4dcaf5c039eb01774ba83ce462ceac846477c57c`
+- binaries: `angband` SHA-256 `2dd381a259886ea27fcde2b68253e7558a135bc953e56bb2d45419de954d3642`
+  (base) and `1a1ae275668cbc9a2f50ad7caf42cd46e8ba13493285524a3e66682cdf998798`
+  (fix); observer binaries `2a20ad8415da9ff519e9da3a631d35f403435915219f5d2f5df6c839b94033d3`
+  and `90b3eeaf23b1f0781fd0283c291545777b24a9a856c880eecf7cc81f3f9ecb28`
+- the pinned source tree each observer was compiled from: each build
+  receipt pins all 696 files under its exported `src/` tree, and every
+  comparison verifies them before generating or observing anything
+
+The same qualification was also run at the first review head
+(`c8b33dcb`) and reproduced independently by the reviewer on Debian GCC
+12.2.0 and CMake 3.31.6: the executable hashes are build-specific, but
+every save hash above is toolchain-independent and matched exactly.
+
+### 3 · Edit a parameter and regenerate
+
+Copy the fixture, edit one documented parameter — the eye's true hp in
+`mode_hp()` — regenerate, and read the change:
+
+```sh
+mkdir "$work/my-killpower" && cd "$work/my-killpower"
+cp "$toolkit/components/scenario-creator/fixtures/killpower-662/"{savegen.c,saveplay.c,scenario.json,borg.txt} .
+sed -i 's/if (streq(mode, "two")) return 2;/if (streq(mode, "two")) return 3;/' savegen.c
+cd "$work/unrelated"
+"$runner" run --scenario "$work/my-killpower" --case two \
+  --build "base=$work/base-build" --build "fix=$work/fix-build" \
+  --output-dir "$work/editout"
+```
+
+The regenerated save's hash changed to
+`46d52ed1c00fb06829b26bff83fa618bb7e1c0b48aab8cbae3889280fe82ba4e`, and
+both builds fail their pinned expectations with the new measured lines:
+
+```text
+base KILLINFO ... game_hp=3 borg_power=2 injury=79 attack_cap=4
+      OUTCOME power_ok=0 borg_power=2
+fix  KILLINFO ... game_hp=3 borg_power=4 injury=70 attack_cap=8
+      OUTCOME power_ok=1 borg_power=4
+```
+
+Pinning those lines in `my-killpower/scenario.json` (the `two` case's
+`matches`) makes the same command exit 0 — the authoring loop: edit
+`savegen.c`, run, read the observer log, pin the expectations. The
+[fixture README](fixtures/killpower-662/README.md) walks through it.
+
+### 4 · Incompatible build and input
+
+Prepare a build from the other permitted repository — upstream Angband
+at `c14fa18b0c94c29904ce834f243a5d2af1152935` — and try to use it as the
+scenario's before build:
+
+```sh
+"$runner" prepare --repo angband --revision c14fa18b0c94c29904ce834f243a5d2af1152935 --build "$work/vanilla-build" --jobs 8
+"$runner" run --scenario killpower-662 \
+  --build "base=$work/vanilla-build" --build "fix=$work/fix-build" \
+  --output-dir "$work/out"
+```
+
+This exits 2 before creating any attempt or launching anything:
+
+```text
+scenario-creator: Build 'base' is incompatible with this scenario: it was
+prepared from 'angband', but the scenario pins 'patched-borg-c'. Prepare a
+build from patched-borg-c
+```
+
+A tampered build is rejected the same way. The observer compiles from
+the build's exported source tree, so the receipt pins all files under
+that tree (696 for each pinned build) and every comparison verifies
+them first. Edit one line of the base build's Borg source after
+prepare — for example `kill->power = (m_ptr->maxhp * pct) / 100;` to
+`kill->power = m_ptr->hp;` in `source/src/borg/borg-flow-kill.c`, the
+tracked-health defect itself — and run the comparison again:
+
+```text
+scenario-creator: .../base-build/source/src/borg/borg-flow-kill.c is
+missing or changed since prepare. The fixture programs compile from this
+tree; prepare a fresh build to change it
+```
+
+Exit 2, no attempt created, the generated saves and the toolkit fixture
+unchanged. Without the check that edit would have changed what the
+comparison measures while the receipt still certified the pinned
+revision. Restoring the file and re-running passes again; a patched-borg-c
+build at any other revision is rejected with its identity and the
+pinned revision.
+
+An incompatible input is identified the same way. Take the generated
+`killpower662-two.sav`, change the first block's savefile version in a
+copy (byte 24, as a save from an engine version this build cannot load
+would), and observe it:
+
+```sh
+"$runner" observe --scenario killpower-662 --build "fix=$work/fix-build" \
+  --mode two --save "$work/incompatible.sav" --output-dir "$work/out"
+```
+
+The observer's engine rejects the load (`SETUPFAIL load` in the log),
+the command exits 2 with "the build rejected the save", and the
+attempt's `result.json` records `load_rejected: true` and
+`save_copy_unchanged: true`. A fixture that cannot set up after a
+successful load is reported separately: `observe` exits 1 with the
+observer's own `SETUPFAIL` reason instead of blaming the save. After
+every rejection the toolkit's fixture tree and each generated save were
+re-hashed and unchanged (`2f85430f...` above); the disposable copy is
+quarantined in its own attempt directory.
+
+## Offline and read-only checks
+
+Prepare every build first (with `--source` for a local checkout of a
+permitted repository, fetching disabled), then run the comparison with
+the network unavailable: only the prepared builds and the read-only
+toolkit are read. For a read-only check, clone the toolkit and remove
+write permission, then run every command above by absolute path from an
+unrelated directory with an external output root:
+
+```sh
+git clone -q <this-repository> "$work/toolkit-ro"
+chmod -R a-w "$work/toolkit-ro"
+```
+
+The qualification above ran exactly that way. Use
+`strace -f -e trace=%file -s 4096 -o "$work/files.strace"` to inspect
+writes from the runner and the fixture programs; the only writes land
+under `$work`. Run the offline test suite with
+`python3 -B components/scenario-creator/test_scenario_creator.py`.
+
+## Authoring a scenario
+
+A scenario is a directory containing `scenario.json`,
+`savegen.c`, `saveplay.c` and `borg.txt`. The manifest declares
+`angband-tooling/scenario/v1`: the `repositories` map, each `builds`
+label with its repository, full revision and optional upstream Angband
+revision, the `generator` build label, the `borg_config` path, the
+`cases` (each with a save name and a per-build `expect` of an assertion
+count and log patterns), and `identical_logs` triples. The bundled
+fixture's README documents the loop; the original authoring guide is the
+historical
+[scenario creator README](https://github.com/diegoami/angband-scenario-creator/blob/7673c88a27e1b3313aea2a4cd060a52185198604/README.md).
+
+## Limitations
+
+- M1 qualifies generated native C scenarios on pinned patched-borg-c
+  builds. Cemetery incident replay, cross-engine scenarios, interactive
+  play (`play`), recording and the `zero`-build boundary (tracker draft
+  #679) are separate milestones; the fixture README records what was
+  dropped from the source manifest and why.
+- The before build's `cross` expectation is pinned to the measured
+  product behaviour (`x=11`, no cast) rather than the source kit's
+  pristine-base walk to `x=15`; the no-cast defect is the same. Other
+  Angband or patched-borg-c revisions are untested for this scenario and
+  are rejected.
+- Savefile format compatibility beyond the pinned pair is asserted only
+  by the engine's own loader: `observe` reports a load rejection
+  instead of a diagnosis of which block version differs.
+- The runner compares behavior through the fixture observer; it does
+  not measure population survival or progress, and `run` does not
+  publish anywhere. Attribution and the update owner are in
+  [ATTRIBUTION.md](ATTRIBUTION.md). See the [compatibility table](../../docs/compatibility.md)
+  for qualified builds and operations.
