@@ -85,7 +85,7 @@ TARGETS = {
                 "upstream_revision": REBORN_UPSTREAM,
                 "upstream_tree": "88b243a5eba440cef82007fd5a2c6477467a95f7"},
         adapter={**ADAPTER, "id": "borg-reborn-rs/borgh",
-                 "source": "https://github.com/diegoami/borg-reborn-rs", "revision": REBORN_REVISION},
+                 "source": "https://github.com/diegoami/Parametrized-Borg", "revision": REBORN_REVISION},
         build_schema="angband-tooling/borg-reborn-rs-build/v1",
         engine_source="engine", engine_tree_path="engine",
         build_source=("engine", "borg-reborn-rs", "borg-core", *CARGO_SOURCE,
@@ -262,7 +262,11 @@ def verify_specimen(args, specimen):
             f"Select --borg {borg['id']} to use this specimen"
         )
     target = TARGETS[args.borg]
-    if borg != target.borg or descriptor.get("engine") != target.engine or descriptor.get("adapter") != target.adapter:
+    adapter = descriptor.get("adapter")
+    known_adapters = [target.adapter]
+    if args.borg == "borg-reborn-rs":
+        known_adapters.append({**target.adapter, "source": "https://github.com/diegoami/borg-reborn-rs"})
+    if borg != target.borg or descriptor.get("engine") != target.engine or adapter not in known_adapters:
         raise ValueError(f"Use the pinned {args.borg} specimen from this runner's prepare command")
     relative = descriptor.get("build_dir")
     if not isinstance(relative, str) or not relative:
@@ -277,7 +281,7 @@ def verify_specimen(args, specimen):
     if (
         receipt.get("schema") != target.build_schema or receipt.get("complete") is not True
         or receipt.get("borg") != target.borg or receipt.get("engine") != target.engine
-        or receipt.get("adapter") != target.adapter
+        or receipt.get("adapter") != adapter
         or (target.require_rtl and receipt.get("c_argument_order") != "rtl")
     ):
         raise ValueError(f"{path} must describe a complete build for the pinned borgh harness")

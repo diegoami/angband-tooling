@@ -1,7 +1,7 @@
 # headless-runner-rust
 
 Run a fresh, seeded Human Warrior game with **borg-rs** or
-**borg-reborn-rs**. Each pinned specimen uses its project's native Angband
+**Parametrized-Borg**. Each pinned specimen uses its project's native Angband
 engine, `borgh` headless frontend, and existing harness scripts.
 
 ## borg-rs specimen (M1)
@@ -84,7 +84,7 @@ the executable path and SHA-256, and the supervisor rehashes the executable
 before and after launch. The raw summary, supervisor receipt, key log,
 message log, and native state traces remain under `native/`.
 
-## borg-reborn-rs specimen (M2)
+## Parametrized-Borg specimen (M2)
 
 Use the same external `work` and toolkit paths as above. To prepare only
 Reborn, set up those paths and create the unrelated directory without
@@ -98,16 +98,16 @@ build receipt.
 
 ```sh
 reborn_pin=c75c62e6f7dc5275136cfbfb9799795eacf4baec
-git init -q "$work/borg-reborn-rs"
-git -C "$work/borg-reborn-rs" fetch --depth=1 \
-  https://github.com/diegoami/borg-reborn-rs.git "$reborn_pin"
-git -C "$work/borg-reborn-rs" checkout --detach "$reborn_pin"
+git init -q "$work/Parametrized-Borg"
+git -C "$work/Parametrized-Borg" fetch --depth=1 \
+  https://github.com/diegoami/Parametrized-Borg.git "$reborn_pin"
+git -C "$work/Parametrized-Borg" checkout --detach "$reborn_pin"
 GIT_ALLOW_PROTOCOL= CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse \
-  cargo fetch --locked --manifest-path "$work/borg-reborn-rs/Cargo.toml"
+  cargo fetch --locked --manifest-path "$work/Parametrized-Borg/Cargo.toml"
 
 cd "$work/unrelated"
 GIT_ALLOW_PROTOCOL= CARGO_NET_OFFLINE=true "$runner" prepare --borg borg-reborn-rs \
-  --source "$work/borg-reborn-rs" --build "$work/reborn-build" \
+  --source "$work/Parametrized-Borg" --build "$work/reborn-build" \
   --specimen "$work/reborn.json"
 "$runner" --borg borg-reborn-rs --specimen "$work/reborn.json" \
   --seed 42 --turn-cap 1000 --output-dir "$work/reborn-runs"
@@ -131,8 +131,8 @@ Preparation uses offline Cargo and disables Git transports. Runtime uses
 Reborn's `harness/run.sh` and `harness/supervise.py` with explicit paths.
 The export omits the optional depth-stream and death-export helpers, so the
 harness does not enter the Cemetery workflow.
-[Reborn build and harness](https://github.com/diegoami/borg-reborn-rs/tree/c75c62e6f7dc5275136cfbfb9799795eacf4baec/harness)
-· [Angband import pin](https://github.com/diegoami/borg-reborn-rs/blob/c75c62e6f7dc5275136cfbfb9799795eacf4baec/engine/UPSTREAM)
+[Reborn build and harness](https://github.com/diegoami/Parametrized-Borg/tree/c75c62e6f7dc5275136cfbfb9799795eacf4baec/harness)
+· [Angband import pin](https://github.com/diegoami/Parametrized-Borg/blob/c75c62e6f7dc5275136cfbfb9799795eacf4baec/engine/UPSTREAM)
 
 The runner explicitly selects `BORG_CORE=reborn` and
 `harness/profiles/reborn-default.txt`. The manifest records the core, profile,
