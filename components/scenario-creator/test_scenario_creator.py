@@ -42,6 +42,24 @@ fi
 CMAKE_STUB = """#!/bin/sh
 exit 0
 """
+CMAKE_PREPARE_STUB = """#!/bin/sh
+if [ "$1" = "--build" ]; then exit 0; fi
+build=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "-B" ]; then build="$arg"; fi
+  prev="$arg"
+done
+[ -n "$build" ] || exit 1
+mkdir -p "$build/game" "$build/fixture"
+printf '#!/bin/sh\\nexit 0\\n' > "$build/game/angband"
+chmod +x "$build/game/angband"
+cat > "$build/game/scenario-savegen" <<'STUB_EOF'
+""" + SAVEGEN_STUB + """STUB_EOF
+cat > "$build/game/scenario-saveplay" <<'STUB_EOF'
+""" + SAVEPLAY_STUB + """STUB_EOF
+chmod +x "$build/game/scenario-savegen" "$build/game/scenario-saveplay"
+"""
 
 
 def write_executable(path, text):
@@ -170,6 +188,14 @@ class ScenarioCreatorTests(unittest.TestCase):
             "--build", f"base={self.base_build}", "--build", f"fix={self.fix_build}",
             "--output-dir", str(self.work / "results"), *extra)
 
+    def explore_stub(self, builds, generator, *extra, scenario=None):
+        arguments = ["explore", "--scenario", str(scenario or self.scenario),
+                     "--generator", generator,
+                     "--output-dir", str(self.work / "explore-results")]
+        for label, build in builds:
+            arguments += ["--build", f"{label}={build}"]
+        return self.command(*arguments, *extra)
+
     def attempt_result(self, result, line=-1):
         path = Path(result.stdout.strip().splitlines()[line]
                     .removeprefix("Result ").strip())
@@ -178,7 +204,7 @@ class ScenarioCreatorTests(unittest.TestCase):
     def test_version(self):
         result = self.command("--version")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("0.2.0", result.stdout)
+        self.assertIn("0.3.0", result.stdout)
 
     def test_run_compares_stub_builds(self):
         result = self.run_stub()
@@ -326,6 +352,304 @@ class ScenarioCreatorTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown case 'nope'", result.stderr)
         self.assertIn("cross", result.stderr)
+
+    def test_explore_compares_unpinned_free_label_builds(self):
+        first = self.make_stub_build("candidate", "patched-borg-c", "1" * 40)
+        second = self.make_stub_build("vanilla", "angband", "2" * 40)
+        result = self.explore_stub([("candidate", first), ("vanilla", second)],
+                                   "candidate", "--timeout", "30", "--jobs", "3")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("candidate/alpha: OK", result.stdout)
+        self.assertIn("candidate/vanilla/alpha: logs differ", result.stdout)
+        self.assertIn("+OUTCOME state=vanilla", result.stdout)
+        self.assertIn("candidate/vanilla/beta: byte-identical", result.stdout)
+        receipt = self.attempt_result(result)
+        self.assertEqual(receipt["schema"],
+                         "angband-tooling/scenario-exploration/v1")
+        self.assertEqual(receipt["mode"], "exploratory")
+        self.assertEqual(receipt["operation"], "scenario_exploration")
+        self.assertEqual(receipt["timeout"], 30)
+        self.assertEqual(receipt["jobs"], 3)
+        self.assertTrue(receipt["setup_ok"])
+        self.assertNotIn("ok", receipt)
+        self.assertEqual(receipt["generator"], "candidate")
+        self.assertEqual(set(receipt["builds"]), {"candidate", "vanilla"})
+        self.assertEqual(receipt["builds"]["vanilla"]["source_commit"], "2" * 40)
+        self.assertEqual(receipt["builds"]["vanilla"]["borg"]["id"], "original-c-borg")
+        self.assertEqual(
+            receipt["builds"]["vanilla"]["source_provenance"],
+            {"kind": "local_checkout", "path": str(second)})
+        self.assertTrue(receipt["builds"]["vanilla"]["fixture_compile"]["ok"])
+        self.assertIn("savegen.c",
+                      receipt["builds"]["vanilla"]["fixture_sources_sha256"])
+        self.assertIn("scenario-saveplay",
+                      receipt["builds"]["vanilla"]["observer_binaries_sha256"])
+        observation = receipt["observations"]["alpha"]["candidate"]
+        self.assertEqual(observation["log"], "logs/candidate/observe-alpha.log")
+        self.assertTrue(observation["observer_binary_unchanged"])
+        self.assertTrue(observation["ran"])
+        self.assertTrue(observation["setup_ok"])
+        self.assertTrue(observation["loaded"])
+        self.assertEqual(observation["exit_code"], 0)
+        self.assertEqual(observation["assertion_result"]["passed_count"], 1)
+        self.assertTrue(observation["assertion_result"]["passed"])
+        self.assertTrue(observation["save_copy_unchanged"])
+        self.assertIn("OUTCOME state=candidate", "\n".join(observation["log_lines"]))
+        comparisons = {
+            (entry["case"], tuple(entry["builds"])): entry
+            for entry in receipt["comparisons"]
+        }
+        differing = comparisons[("alpha", ("candidate", "vanilla"))]
+        self.assertFalse(differing["identical"])
+        self.assertIn("+OUTCOME state=vanilla", differing["diff"])
+        self.assertTrue(comparisons[("beta", ("candidate", "vanilla"))]["identical"])
+        attempt = Path(result.stdout.strip().splitlines()[-1]
+                       .removeprefix("Result ").strip()).parent
+        original = (attempt / "generated" / "save" / "stub-alpha.sav").read_bytes()
+        copy = attempt / "observers" / "vanilla" / "alpha" / "save" / "stub-alpha.sav"
+        self.assertEqual(copy.read_bytes(), original)
+
+    def test_explore_assertion_failure_is_not_failure_exit(self):
+        result = self.explore_stub([("base", self.base_build),
+                                    ("peer", self.fix_build)], "peer")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = self.attempt_result(result)
+        self.assertTrue(receipt["setup_ok"])
+        base = receipt["observations"]["alpha"]["base"]
+        self.assertTrue(base["setup_ok"])
+        self.assertEqual(base["assertion_result"],
+                         {"passed": False, "passed_count": 0, "total_count": 1,
+                          "summary": "0/1 passed"})
+        self.assertTrue(receipt["observations"]["alpha"]["peer"]
+                        ["assertion_result"]["passed"])
+        self.assertFalse(receipt["comparisons"][0]["identical"])
+
+    def test_explore_reports_fixture_compile_failure_and_continues(self):
+        write_executable(self.bin_dir / "cmake", """#!/bin/sh
+case "$*" in
+  *broken-build*) printf 'fixture compile failed\\n' >&2; exit 1;;
+esac
+exit 0
+""")
+        broken = self.make_stub_build("broken", "patched-borg-c", "5" * 40)
+        good = self.make_stub_build("good", "patched-borg-c", "6" * 40)
+        result = self.explore_stub([("broken", broken), ("good", good)], "good")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("broken/alpha: SETUP FAILED", result.stdout)
+        self.assertIn("good/alpha: OK", result.stdout)
+        receipt = self.attempt_result(result)
+        self.assertFalse(receipt["setup_ok"])
+        compile_result = receipt["builds"]["broken"]["fixture_compile"]
+        self.assertFalse(compile_result["ok"])
+        self.assertIn("did not compile", compile_result["error"])
+        self.assertTrue(receipt["builds"]["good"]["fixture_compile"]["ok"])
+        observation = receipt["observations"]["alpha"]["broken"]
+        self.assertFalse(observation["ran"])
+        self.assertFalse(observation["setup_ok"])
+        self.assertIn("fixture did not compile", observation["error"])
+        self.assertTrue(receipt["observations"]["alpha"]["good"]["setup_ok"])
+        self.assertTrue(receipt["observations"]["beta"]["good"]["ran"])
+        self.assertTrue(receipt["saves"]["alpha"]["generated"])
+        unavailable = [entry for entry in receipt["comparisons"]
+                       if entry["case"] == "alpha"]
+        self.assertEqual(len(unavailable), 1)
+        self.assertIsNone(unavailable[0]["identical"])
+        self.assertIn("broken: fixture did not compile", unavailable[0]["reason"])
+
+    def test_explore_reports_load_rejection_and_continues(self):
+        reject = self.make_stub_build("reject", "patched-borg-c", "7" * 40)
+        write_executable(reject / "build" / "game" / "scenario-saveplay",
+                         "#!/bin/sh\nprintf 'SETUPFAIL load\\n'\nexit 1\n")
+        good = self.make_stub_build("good", "patched-borg-c", "8" * 40)
+        result = self.explore_stub([("reject", reject), ("good", good)], "good")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        receipt = self.attempt_result(result)
+        self.assertFalse(receipt["setup_ok"])
+        rejected = receipt["observations"]["alpha"]["reject"]
+        self.assertTrue(rejected["ran"])
+        self.assertFalse(rejected["loaded"])
+        self.assertTrue(rejected["load_rejected"])
+        self.assertEqual(rejected["setup_failure"], "load")
+        self.assertEqual(rejected["exit_code"], 1)
+        self.assertFalse(rejected["setup_ok"])
+        self.assertTrue(receipt["observations"]["alpha"]["good"]["setup_ok"])
+        self.assertTrue(receipt["observations"]["beta"]["good"]["ran"])
+
+    def test_explore_rejects_unknown_case_and_generator(self):
+        result = self.explore_stub([("base", self.base_build),
+                                    ("fix", self.fix_build)], "base",
+                                   "--case", "nope")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unknown case 'nope'", result.stderr)
+        self.assertFalse((self.work / "explore-results").exists())
+        result = self.explore_stub([("base", self.base_build)], "other")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("must name one of the --build labels", result.stderr)
+        self.assertFalse((self.work / "explore-results").exists())
+
+    def test_explore_rejects_malformed_build_arguments(self):
+        output = self.work / "explore-results"
+        probes = (
+            (["--build", str(self.base_build), "--generator", "base"],
+             "--build must be LABEL=DIR"),
+            (["--build", f"bad label={self.base_build}", "--generator", "base"],
+             "build label 'bad label' must use"),
+            (["--build", f"base={self.base_build}",
+              "--build", f"base={self.fix_build}", "--generator", "base"],
+             "--build base given twice"),
+            (["--build", f"base={self.base_build}",
+              "--build", f"alias={self.base_build}", "--generator", "base"],
+             "point to the same build directory"),
+        )
+        for extra, message in probes:
+            result = self.command(
+                "explore", "--scenario", str(self.scenario), *extra,
+                "--output-dir", str(output))
+            self.assertEqual(result.returncode, 2, (extra, result.stdout))
+            self.assertIn(message, result.stderr, extra)
+            self.assertFalse(output.exists())
+
+    def test_explore_rejects_receipt_missing_compiler(self):
+        receipt_path = self.base_build / "build.json"
+        receipt = json.loads(receipt_path.read_text())
+        receipt.pop("compiler")
+        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+        result = self.explore_stub([("base", self.base_build),
+                                    ("fix", self.fix_build)], "base")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("does not record the compiler", result.stderr)
+        self.assertFalse((self.work / "explore-results").exists())
+
+    def test_explore_reports_generator_compile_failure(self):
+        write_executable(self.bin_dir / "cmake", """#!/bin/sh
+case "$*" in
+  *broken-build*) printf 'fixture compile failed\\n' >&2; exit 1;;
+esac
+exit 0
+""")
+        generator = self.make_stub_build("broken", "patched-borg-c", "e" * 40)
+        peer = self.make_stub_build("peer", "patched-borg-c", "f" * 40)
+        result = self.explore_stub([("broken", generator), ("peer", peer)],
+                                   "broken", "--case", "alpha")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        receipt = self.attempt_result(result)
+        self.assertFalse(receipt["setup_ok"])
+        failed_save = receipt["saves"]["alpha"]
+        self.assertFalse(failed_save["generated"])
+        for field in ("filename", "generator_build", "exit_code", "error",
+                      "assertion_result", "log", "log_sha256", "log_lines"):
+            self.assertIn(field, failed_save)
+        self.assertIsNone(failed_save["exit_code"])
+        self.assertIn("fixture did not compile", failed_save["error"])
+        for label in ("broken", "peer"):
+            self.assertFalse(receipt["observations"]["alpha"][label]["ran"])
+        comparison = receipt["comparisons"][0]
+        self.assertIsNone(comparison["identical"])
+        self.assertIn("generator build 'broken' fixture did not compile",
+                      comparison["reason"])
+
+    def test_explore_reports_generator_failure(self):
+        generator = self.make_stub_build("gen", "patched-borg-c", "a" * 40)
+        write_executable(generator / "build" / "game" / "scenario-savegen",
+                         "#!/bin/sh\nprintf 'generator exploded\\n'\nexit 3\n")
+        peer = self.make_stub_build("peer", "patched-borg-c", "b" * 40)
+        result = self.explore_stub([("gen", generator), ("peer", peer)], "gen",
+                                   "--case", "alpha")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("generate/alpha: FAILED (generator exited 3",
+                      result.stdout)
+        receipt = self.attempt_result(result)
+        self.assertFalse(receipt["setup_ok"])
+        failed_save = receipt["saves"]["alpha"]
+        self.assertFalse(failed_save["generated"])
+        self.assertEqual(failed_save["exit_code"], 3)
+        self.assertEqual(failed_save["error"], "generator exited 3")
+        for field in ("filename", "generator_build", "assertion_result",
+                      "log", "log_sha256", "log_lines"):
+            self.assertIn(field, failed_save)
+        self.assertEqual(failed_save["assertion_result"]["passed"], None)
+        for label in ("gen", "peer"):
+            self.assertFalse(receipt["observations"]["alpha"][label]["ran"])
+            self.assertEqual(receipt["observations"]["alpha"][label]["error"],
+                             "save stub-alpha.sav was not generated")
+        self.assertEqual(len(receipt["comparisons"]), 1)
+        comparison = receipt["comparisons"][0]
+        self.assertIsNone(comparison["identical"])
+        self.assertIn("gen: save stub-alpha.sav was not generated",
+                      comparison["reason"])
+
+    def test_explore_detects_changed_fixture_during_observation(self):
+        changed = self.make_stub_build("changed", "patched-borg-c", "c" * 40)
+        mutating = SAVEPLAY_STUB.replace(
+            "#!/bin/sh\n",
+            "#!/bin/sh\nprintf '# changed during observation\\n' >> \"$0\"\n", 1)
+        write_executable(changed / "build" / "game" / "scenario-saveplay",
+                         mutating)
+        peer = self.make_stub_build("peer", "patched-borg-c", "d" * 40)
+        result = self.explore_stub([("changed", changed), ("peer", peer)],
+                                   "peer", "--case", "alpha")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture_changed=True", result.stdout)
+        receipt = self.attempt_result(result)
+        self.assertFalse(receipt["setup_ok"])
+        observation = receipt["observations"]["alpha"]["changed"]
+        self.assertFalse(observation["setup_ok"])
+        self.assertFalse(observation["observer_binary_unchanged"])
+        self.assertEqual(observation["error"],
+                         "fixture changed during observation")
+        self.assertTrue(receipt["observations"]["alpha"]["peer"]["setup_ok"])
+        comparison = receipt["comparisons"][0]
+        self.assertIsNone(comparison["identical"])
+        self.assertIn("changed: observer error: fixture changed",
+                      comparison["reason"])
+
+    def test_prepare_local_source_records_unpushed_commit(self):
+        missing = [tool for tool in ("git", "tar", "cc", "uname")
+                   if not shutil.which(tool, path=os.defpath)]
+        if missing:
+            self.skipTest(f"missing host tools: {', '.join(missing)}")
+        repo = self.work / "local-repo"
+        repo.mkdir(parents=True)
+        env = dict(self.env, PATH=str(self.bin_dir) + os.pathsep + os.defpath)
+        subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True)
+        (repo / "CMakeLists.txt").write_text("cmake_minimum_required(VERSION 3.12)\n")
+        (repo / "src").mkdir()
+        (repo / "src" / "main.c").write_text("int main(void) { return 0; }\n")
+        subprocess.run(["git", "add", "."], cwd=repo, env=env, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "-q", "-m", "unpushed local commit"],
+                       cwd=repo, env=env, check=True)
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo,
+                                         env=env, text=True).strip()
+        upstream = "c14fa18b0c94c29904ce834f243a5d2af1152935"
+        write_executable(self.bin_dir / "cmake", CMAKE_PREPARE_STUB)
+        build = self.work / "prepared-local"
+        result = subprocess.run(
+            [sys.executable, str(self.runner), "prepare", "--repo", "patched-borg-c",
+             "--upstream-revision", upstream,
+             "--source", str(repo), "--build", str(build), "--jobs", "1"],
+            cwd=self.unrelated, env=env, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = json.loads((build / "build.json").read_text())
+        self.assertTrue(receipt["complete"])
+        self.assertEqual(receipt["source_commit"], commit)
+        self.assertEqual(receipt["source_repository"]["id"], "patched-borg-c")
+        self.assertEqual(receipt["source_provenance"],
+                         {"kind": "local_checkout", "path": str(repo.resolve())})
+        self.assertEqual(receipt["upstream_revision"], upstream)
+        peer = self.make_stub_build("peer", "patched-borg-c", "9" * 40)
+        explored = self.explore_stub([("local", build), ("peer", peer)], "local",
+                                     "--case", "alpha")
+        self.assertEqual(explored.returncode, 0, explored.stdout + explored.stderr)
+        explore_receipt = self.attempt_result(explored)
+        local = explore_receipt["builds"]["local"]
+        self.assertEqual(local["source_commit"], commit)
+        self.assertEqual(local["source_provenance"],
+                         {"kind": "local_checkout", "path": str(repo.resolve())})
+        self.assertEqual(local["engine"]["upstream_revision"], upstream)
+        self.assertTrue(explore_receipt["observations"]["alpha"]["local"]["setup_ok"])
+        self.assertTrue(explore_receipt["saves"]["alpha"]["generated"])
 
     def test_observe_rejects_non_savefile(self):
         bogus = self.work / "not-a-save.sav"

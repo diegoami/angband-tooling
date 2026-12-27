@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import contextmanager
+import difflib
 import fcntl
 import hashlib
 import json
@@ -14,7 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PATCHED_BORG = "patched-borg-c"
 ORIGINAL_BORG = "original-c-borg"
 ANGBAND_REPO = "angband"
@@ -29,9 +30,12 @@ TARGETS = COMPONENT / "scenario-targets.cmake"
 BUILD_SCHEMA = "angband-tooling/scenario-build/v1"
 MANIFEST_SCHEMA = "angband-tooling/scenario/v1"
 RESULT_SCHEMA = "angband-tooling/scenario-result/v1"
+EXPLORE_SCHEMA = "angband-tooling/scenario-exploration/v1"
 CHECKOUT_ENTRY = "components/scenario-creator/scenario-creator"
 LOCK = "/tmp/angband-validation.lock"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+SUMMARY = re.compile(r"^.* finished: (\d+)/(\d+) passed$", re.MULTILINE)
+BUILD_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 BUILD_TARGETS = ("scenario-savegen", "scenario-saveplay", "OurExecutable", "TransferLib")
 SAVEFILE_MAGIC = b"Save"
 FIXTURE_SOURCES = ("savegen.c", "saveplay.c")
@@ -161,6 +165,25 @@ def check_build(build, label, manifest=None):
             or not isinstance(receipt.get("source_sha256"), dict)
             or not receipt["source_sha256"]):
         raise ValueError(f"{path} does not describe a complete scenario build")
+    for field in ("compiler", "platform"):
+        if not isinstance(receipt.get(field), str) or not receipt[field]:
+            raise ValueError(f"{path} does not record the {field}")
+    repository = receipt.get("source_repository")
+    if (not isinstance(repository, dict) or not isinstance(repository.get("id"), str)
+            or not repository["id"] or not isinstance(repository.get("url"), str)
+            or not repository["url"]):
+        raise ValueError(f"{path} does not record the source repository")
+    if (not isinstance(receipt.get("source_commit"), str)
+            or not re.fullmatch(r"[a-f0-9]{40}", receipt["source_commit"])):
+        raise ValueError(f"{path} does not record a full source commit")
+    provenance = receipt.get("source_provenance")
+    if (not isinstance(provenance, dict) or not isinstance(provenance.get("kind"), str)
+            or not provenance["kind"]):
+        raise ValueError(f"{path} does not record the source provenance")
+    if "upstream_revision" in receipt and (
+            not isinstance(receipt["upstream_revision"], str)
+            or not re.fullmatch(r"[a-f0-9]{40}", receipt["upstream_revision"])):
+        raise ValueError(f"{path} upstream_revision must be a full 40-hex SHA")
     binaries = Path(build) / "build" / "game"
     for name in ("angband",):
         digest = receipt["binaries_sha256"].get(name)
@@ -189,7 +212,7 @@ def check_build(build, label, manifest=None):
             )
     if manifest is not None:
         wanted = manifest["builds"][label]
-        repository = receipt.get("source_repository") or {}
+        repository = receipt["source_repository"]
         if repository.get("id") != wanted["repository"]:
             raise ValueError(
                 f"Build {label!r} is incompatible with this scenario: it was prepared from "
@@ -250,6 +273,26 @@ def refresh_fixture(build, scenario, log, jobs):
     return {"sources_sha256": sources, "binaries_sha256": binaries}
 
 
+def current_fixture_hashes(build):
+    """Re-read the fixture sources and binaries after an observation.
+
+    A concurrent run on the same build may refresh the fixture after our
+    locked refresh; comparing these hashes marks an observation suspect
+    instead of crediting the refresh-time observer hash.
+    """
+    fixture = Path(build) / "build" / "fixture"
+    binaries = Path(build) / "build" / "game"
+    try:
+        sources = {name: sha256(fixture / name) for name in FIXTURE_SOURCES}
+        binary_hashes = {
+            f"scenario-{phase}": sha256(binaries / f"scenario-{phase}")
+            for phase in ("savegen", "saveplay")
+        }
+    except OSError:
+        return None, None
+    return sources, binary_hashes
+
+
 def fixture_environment(scratch, profile, mode, save):
     scratch.mkdir(exist_ok=True)
     env = {
@@ -290,6 +333,21 @@ def test_summary(text, passed):
     return re.findall(r"^.* finished: (\d+)/1 passed$", text, re.MULTILINE) == [str(passed)]
 
 
+def assertion_result(text):
+    """Summarize the observer's native test result without pinning a count."""
+    matches = SUMMARY.findall(text)
+    if not matches:
+        return {"passed": None, "passed_count": None, "total_count": None,
+                "summary": None}
+    passed, total = (int(value) for value in matches[-1])
+    return {
+        "passed": total > 0 and passed == total,
+        "passed_count": passed,
+        "total_count": total,
+        "summary": f"{passed}/{total} passed",
+    }
+
+
 def savefile_problem(path):
     """Return a reason string for a save this build cannot load, or None."""
     raw = Path(path).read_bytes()[:4]
@@ -301,6 +359,8 @@ def savefile_problem(path):
 def prepare(args):
     build = args.build.resolve()
     outside_toolkit(build)
+    if args.upstream_revision and not re.fullmatch(r"[0-9a-f]{40}", args.upstream_revision):
+        raise ValueError("--upstream-revision must be a full 40-hex commit SHA")
     if build.exists():
         raise ValueError(
             f"Choose a new path for --build, or remove the existing directory first: "
@@ -379,6 +439,8 @@ def prepare(args):
             "platform": subprocess.check_output(["uname", "-sm"], text=True).strip(),
             "complete": False,
         }
+        if args.upstream_revision:
+            receipt["upstream_revision"] = args.upstream_revision
         write_json(build / "build.json", receipt)
         log_line(f"Building {args.repo} at {commit}")
         commands = [
@@ -513,9 +575,15 @@ def compare(args):
             matched = [m.group() for pattern in expect["matches"]
                        for m in [re.search(pattern, text, re.MULTILINE)] if m]
             unchanged = copy.is_file() and sha256(copy) == digest
+            sources_after, binaries_after = current_fixture_hashes(path)
+            fixture_unchanged = (
+                sources_after == observer_builds[label]["sources_sha256"]
+                and binaries_after == observer_builds[label]["binaries_sha256"]
+            )
+            observer_sha = (binaries_after or {}).get("scenario-saveplay")
             ok = (error is None and code == 0 and test_summary(text, expect["passed"])
                   and bool(re.search(r"^LOADED ", text, re.MULTILINE))
-                  and unchanged and not missing_patterns)
+                  and unchanged and fixture_unchanged and not missing_patterns)
             rows[mode][label] = {
                 "ok": ok, "expected_assertion_count": expect["passed"],
                 "summary_ok": test_summary(text, expect["passed"]),
@@ -525,8 +593,8 @@ def compare(args):
                 "matched": matched, "missing_patterns": missing_patterns,
                 "log": str(observer_log.relative_to(attempt)),
                 "log_sha256": sha256(observer_log),
-                "observer_binary_sha256":
-                    observer_builds[label]["binaries_sha256"]["scenario-saveplay"],
+                "observer_binary_sha256": observer_sha,
+                "observer_binary_unchanged": fixture_unchanged,
             }
             good &= ok
             detail = f" (see {observer_log})" if not ok else ""
@@ -603,6 +671,359 @@ def compare(args):
     return 0 if good else 1
 
 
+def explore(args):
+    """Generate each case once and inspect any prepared builds without pins."""
+    scenario = resolve_scenario(args.scenario)
+    manifest = load_manifest(scenario)
+    builds = {}
+    for value in args.build:
+        label, separator, path = value.partition("=")
+        if not separator or not path:
+            raise ValueError(f"--build must be LABEL=DIR: {value!r}")
+        if not BUILD_LABEL.fullmatch(label):
+            raise ValueError(
+                f"build label {label!r} must use letters, digits, dots, underscores and hyphens"
+            )
+        if label in builds:
+            raise ValueError(f"--build {label} given twice")
+        builds[label] = Path(path).resolve()
+    if args.generator not in builds:
+        raise ValueError(
+            f"--generator {args.generator!r} must name one of the --build labels: "
+            + ", ".join(builds)
+        )
+    seen_paths = {}
+    for label, path in builds.items():
+        if path in seen_paths:
+            raise ValueError(
+                f"--build {label} and {seen_paths[path]} point to the same build "
+                f"directory: {path}"
+            )
+        seen_paths[path] = label
+    for path in builds.values():
+        outside_toolkit(path)
+    receipts = {}
+    for label, path in builds.items():
+        receipts[label] = check_build(path, label, None)
+
+    if args.case:
+        unknown = [mode for mode in args.case if mode not in manifest["cases"]]
+        if unknown:
+            raise ValueError(f"unknown case {unknown[0]!r}. Scenario declares "
+                             + ", ".join(manifest["cases"]))
+        selected = {mode: manifest["cases"][mode] for mode in args.case}
+    else:
+        selected = dict(manifest["cases"])
+
+    output = args.output_dir.resolve()
+    outside_toolkit(output)
+    output.mkdir(parents=True, exist_ok=True)
+    attempt = Path(tempfile.mkdtemp(prefix="attempt-", dir=output))
+    (attempt / "logs").mkdir()
+    scratch = attempt / "scratch"
+    config = (scenario / manifest.get("borg_config", "borg.txt")).read_bytes()
+
+    refreshed = {}
+    setup_ok = True
+    for label, path in builds.items():
+        log = attempt / "logs" / f"build-{label}.log"
+        try:
+            info = refresh_fixture(path, scenario, log, args.jobs)
+            refreshed[label] = {"ok": True, **info}
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            refreshed[label] = {"ok": False, "error": str(exc)}
+            setup_ok = False
+        refreshed[label]["log"] = str(log.relative_to(attempt))
+
+    build_entries = {}
+    for label, path in builds.items():
+        receipt, digest = receipts[label]
+        fresh = refreshed[label]
+        repository = receipt["source_repository"]
+        upstream = receipt.get("upstream_revision")
+        if not upstream:
+            for declared in manifest["builds"].values():
+                if (declared["repository"] == repository["id"]
+                        and declared["revision"] == receipt["source_commit"]):
+                    upstream = declared.get("upstream_revision")
+                    if upstream:
+                        break
+        borg, engine = borg_identity(
+            repository["id"], receipt["source_commit"], upstream)
+        compile_entry = {"ok": fresh["ok"], "log": fresh["log"]}
+        if not fresh["ok"]:
+            compile_entry["error"] = fresh["error"]
+        build_entries[label] = {
+            "path": str(path),
+            "source_repository": receipt["source_repository"],
+            "source_commit": receipt["source_commit"],
+            "source_provenance": receipt["source_provenance"],
+            "borg": borg,
+            "engine": engine,
+            "receipt_sha256": digest,
+            "binaries_sha256": receipt["binaries_sha256"],
+            "source_tree_files": len(receipt["source_sha256"]),
+            "fixture_sources_sha256":
+                fresh["sources_sha256"] if fresh["ok"] else None,
+            "observer_binaries_sha256":
+                fresh["binaries_sha256"] if fresh["ok"] else None,
+            "fixture_compile": compile_entry,
+            "compiler": receipt["compiler"],
+            "platform": receipt["platform"],
+        }
+
+    generator = args.generator
+    generated = attempt / "generated"
+    (generated / "save").mkdir(parents=True)
+    (generated / "borg.txt").write_bytes(config)
+    saves = {}
+    rows = {}
+    comparisons = []
+    labels = list(builds)
+
+    def not_run(reason):
+        return {
+            "ran": False, "setup_ok": False, "loaded": False, "load_rejected": False,
+            "setup_failure": None, "exit_code": None, "error": reason,
+            "assertion_result": assertion_result(""), "save_copy_unchanged": None,
+            "log": None, "log_sha256": None, "log_lines": [],
+            "observer_binary_sha256": None, "observer_binary_unchanged": None,
+        }
+
+    def failed_save(name, reason, log=None, code=None, text=""):
+        return {
+            "filename": name, "generated": False, "generator_build": generator,
+            "exit_code": code, "error": reason, "assertion_result": assertion_result(text),
+            "log": str(log.relative_to(attempt)) if log is not None else None,
+            "log_sha256": sha256(log) if log is not None and log.is_file() else None,
+            "log_lines": text.splitlines(),
+        }
+
+    def log_problem(observation):
+        if not observation.get("ran"):
+            return observation.get("error") or "observer did not run"
+        if observation.get("error"):
+            return f"observer error: {observation['error']}"
+        if not observation.get("log") or not observation.get("log_sha256"):
+            return "no observer log"
+        path = attempt / observation["log"]
+        try:
+            if not path.is_file():
+                return "observer log file is missing"
+            if path.stat().st_size == 0:
+                return "observer log is empty"
+        except OSError as exc:
+            return f"observer log unavailable: {exc}"
+        return None
+
+    for mode, case in selected.items():
+        name = case["save"]
+        log = attempt / "logs" / f"generate-{mode}.log"
+        rows[mode] = {}
+        if not refreshed[generator]["ok"]:
+            reason = (f"generator build {generator!r} fixture did not compile "
+                      f"(see {refreshed[generator]['log']})")
+            saves[mode] = failed_save(
+                name, reason, log=attempt / refreshed[generator]["log"])
+            setup_ok = False
+            log_line(f"generate/{mode}: FAILED ({reason})")
+            for label in labels:
+                rows[mode][label] = not_run(reason)
+        else:
+            try:
+                code, text, error = run_fixture(
+                    builds[generator] / "build" / "game", "savegen", scratch, generated,
+                    mode, name, log, args.timeout)
+            except OSError as exc:
+                code, text, error = None, "", f"could not launch generator: {exc}"
+            original = generated / "save" / name
+            assertions = assertion_result(text)
+            reason = None
+            if error:
+                reason = error
+            elif code:
+                reason = f"generator exited {code}"
+            elif not test_summary(text, 1):
+                reason = (f"generator did not report a passing save "
+                          f"({assertions['summary'] or 'no test summary'})")
+            elif not original.is_file() or not original.stat().st_size:
+                reason = f"generator did not produce a save at {original}"
+            if reason:
+                saves[mode] = failed_save(name, reason, log=log, code=code, text=text)
+                setup_ok = False
+                log_line(f"generate/{mode}: FAILED ({reason}; see {log})")
+                for label in labels:
+                    rows[mode][label] = not_run(f"save {name} was not generated")
+            else:
+                digest = sha256(original)
+                saves[mode] = {
+                    "filename": name, "generated": True, "sha256": digest,
+                    "generator_build": generator, "exit_code": code,
+                    "assertion_result": assertions,
+                    "log": str(log.relative_to(attempt)),
+                    "log_sha256": sha256(log),
+                    "log_lines": text.splitlines(),
+                }
+                for label, path in builds.items():
+                    if not refreshed[label]["ok"]:
+                        rows[mode][label] = not_run(
+                            f"fixture did not compile for {label} "
+                            f"(see {refreshed[label]['log']})")
+                        log_line(f"{label}/{mode}: SETUP FAILED, fixture did not compile "
+                                 f"(see {refreshed[label]['log']})")
+                        continue
+                    profile = attempt / "observers" / label / mode
+                    (profile / "save").mkdir(parents=True)
+                    (profile / "borg.txt").write_bytes(config)
+                    copy = profile / "save" / name
+                    shutil.copyfile(original, copy)
+                    observer_dir = attempt / "logs" / label
+                    observer_dir.mkdir(parents=True, exist_ok=True)
+                    observer_log = observer_dir / f"observe-{mode}.log"
+                    try:
+                        code, text, error = run_fixture(
+                            path / "build" / "game", "saveplay", scratch, profile, mode,
+                            name, observer_log, args.timeout)
+                    except OSError as exc:
+                        code, text, error = None, "", f"could not launch observer: {exc}"
+                    loaded = bool(re.search(r"^LOADED ", text, re.MULTILINE))
+                    setup_failure = re.search(r"^SETUPFAIL (.+)$", text, re.MULTILINE)
+                    setup_reason = setup_failure.group(1) if setup_failure else None
+                    unchanged = copy.is_file() and sha256(copy) == digest
+                    assertions = assertion_result(text)
+                    sources_after, binaries_after = current_fixture_hashes(path)
+                    fixture_unchanged = (
+                        sources_after == refreshed[label]["sources_sha256"]
+                        and binaries_after == refreshed[label]["binaries_sha256"]
+                    )
+                    if not fixture_unchanged and not error:
+                        error = "fixture changed during observation"
+                    observer_sha = (binaries_after or {}).get("scenario-saveplay")
+                    observation_setup_ok = (
+                        error is None and code == 0 and loaded and setup_reason is None
+                        and unchanged and fixture_unchanged
+                        and assertions["summary"] is not None
+                    )
+                    setup_ok &= observation_setup_ok
+                    rows[mode][label] = {
+                        "ran": True,
+                        "setup_ok": observation_setup_ok,
+                        "loaded": loaded,
+                        "load_rejected": bool(
+                            setup_reason and "load" in setup_reason.split()),
+                        "setup_failure": setup_reason,
+                        "exit_code": code,
+                        "error": error,
+                        "assertion_result": assertions,
+                        "save_copy_unchanged": unchanged,
+                        # identical/log_sha256 cover the raw log bytes; log_lines
+                        # and diff use the ANSI-stripped text run_fixture returns.
+                        "log": str(observer_log.relative_to(attempt)),
+                        "log_sha256":
+                            sha256(observer_log) if observer_log.is_file() else None,
+                        "log_lines": text.splitlines(),
+                        "observer_binary_sha256": observer_sha,
+                        "observer_binary_unchanged": fixture_unchanged,
+                    }
+                    status = "OK" if observation_setup_ok else "SETUP FAILED"
+                    detail = assertions["summary"] or "no test summary"
+                    extra = f", setup_failure={setup_reason}" if setup_reason else ""
+                    if error:
+                        extra += f", error={error}"
+                    if not fixture_unchanged:
+                        extra += ", fixture_changed=True"
+                    log_line(
+                        f"{label}/{mode}: {status}, loaded={'yes' if loaded else 'no'}, "
+                        f"assertions={detail}, exit={code}, "
+                        f"copy={'unchanged' if unchanged else 'CHANGED'}{extra}"
+                    )
+
+                if original.is_file() and sha256(original) != digest:
+                    raise ValueError(
+                        f"The generated save {original} changed during the run")
+
+        # identical and log_sha256 use raw log bytes, while log_lines and
+        # diff use the ANSI-stripped observer text.
+        for index, first in enumerate(labels):
+            for second in labels[index + 1:]:
+                entry = {"case": mode, "builds": [first, second]}
+                problems = []
+                for label in (first, second):
+                    problem = log_problem(rows[mode][label])
+                    if problem:
+                        problems.append(f"{label}: {problem}")
+                if problems:
+                    entry["identical"] = None
+                    entry["reason"] = "; ".join(problems)
+                    comparisons.append(entry)
+                    log_line(f"{first}/{second}/{mode}: comparison unavailable "
+                             f"({entry['reason']})")
+                    continue
+                first_obs = rows[mode][first]
+                second_obs = rows[mode][second]
+                first_log = attempt / first_obs["log"]
+                second_log = attempt / second_obs["log"]
+                try:
+                    identical = first_log.read_bytes() == second_log.read_bytes()
+                except OSError as exc:
+                    entry["identical"] = None
+                    entry["reason"] = f"could not read observer logs: {exc}"
+                    comparisons.append(entry)
+                    log_line(f"{first}/{second}/{mode}: comparison unavailable "
+                             f"({entry['reason']})")
+                    continue
+                entry["identical"] = identical
+                if not identical:
+                    diff = list(difflib.unified_diff(
+                        first_obs["log_lines"], second_obs["log_lines"],
+                        fromfile=f"{first}/{mode}", tofile=f"{second}/{mode}",
+                        lineterm=""))
+                    entry["diff"] = diff or ["(logs differ in raw bytes)"]
+                    log_line(f"{first}/{second}/{mode}: logs differ")
+                    for line in entry["diff"]:
+                        log_line(line)
+                else:
+                    log_line(f"{first}/{second}/{mode}: byte-identical")
+                comparisons.append(entry)
+
+    result = {
+        "schema": EXPLORE_SCHEMA,
+        "mode": "exploratory",
+        "attempt": attempt.name,
+        "operation": "scenario_exploration",
+        "tool": {"id": "scenario-creator", "version": VERSION,
+                 "sha256": sha256(Path(__file__))},
+        "scenario": {
+            "name": manifest["name"], "path": str(scenario),
+            "issue": manifest.get("issue"),
+            "manifest_sha256": sha256(scenario / "scenario.json"),
+            "sources_sha256": {name: sha256(scenario / name) for name in FIXTURE_SOURCES},
+            "provenance": manifest.get("provenance"),
+        },
+        "observer": {
+            "id": f"{manifest['name']}/saveplay",
+            "source": (manifest.get("provenance") or {}).get("scenario_repository"),
+            "revision": (manifest.get("provenance") or {}).get("scenario_revision"),
+        },
+        "builds": build_entries,
+        "generator": generator,
+        "timeout": args.timeout,
+        "jobs": args.jobs,
+        "configuration": {
+            "borg_config": manifest.get("borg_config", "borg.txt"),
+            "borg_config_sha256": sha256(scenario / manifest.get("borg_config", "borg.txt")),
+        },
+        "cases_run": list(selected),
+        "saves": saves,
+        "observations": rows,
+        "comparisons": comparisons,
+        "setup_ok": setup_ok,
+    }
+    write_json(attempt / "result.json", result)
+    log_line(f"Result {attempt / 'result.json'}")
+    return 0 if setup_ok else 1
+
+
 def observe(args):
     scenario = resolve_scenario(args.scenario)
     manifest = load_manifest(scenario)
@@ -644,6 +1065,13 @@ def observe(args):
                                     args.mode, name, log, args.timeout)
     loaded = bool(re.search(r"^LOADED ", text, re.MULTILINE))
     setup_failure = re.search(r"^SETUPFAIL (.+)$", text, re.MULTILINE)
+    sources_after, binaries_after = current_fixture_hashes(build)
+    fixture_unchanged = (
+        sources_after == refreshed["sources_sha256"]
+        and binaries_after == refreshed["binaries_sha256"]
+    )
+    if not fixture_unchanged and not error:
+        error = "fixture changed during observation"
     upstream = manifest["builds"][label].get("upstream_revision")
     result = {
         "schema": RESULT_SCHEMA,
@@ -677,6 +1105,9 @@ def observe(args):
         "exit_code": code,
         "error": error,
         "save_copy_unchanged": unchanged,
+        "observer_binary_sha256":
+            (binaries_after or {}).get("scenario-saveplay"),
+        "observer_binary_unchanged": fixture_unchanged,
         "log": str(log.relative_to(attempt)),
         "log_sha256": sha256(log),
     }
@@ -716,6 +1147,8 @@ def main():
     prep.add_argument("--repo", default=PATCHED_BORG, choices=tuple(SOURCES),
                       help="permitted game repository (default: %(default)s)")
     prep.add_argument("--revision", help="commit in the selected repository (default: its HEAD)")
+    prep.add_argument("--upstream-revision",
+                      help="optional upstream Angband base commit recorded in the receipt")
     prep.add_argument("--source", type=Path,
                       help="local Git checkout of the repository, for offline builds")
     prep.add_argument("--build", required=True, type=Path, help="new external build directory")
@@ -733,6 +1166,21 @@ def main():
     run.add_argument("--timeout", type=positive_int, default=120,
                      help="wall limit per fixture run in seconds")
     run.add_argument("--jobs", type=positive_int, default=2)
+
+    exp = sub.add_parser("explore", help="compare any prepared builds on a scenario's saves")
+    exp.add_argument("--scenario", default=DEFAULT_SCENARIO,
+                     help="bundled scenario name or scenario directory (default: %(default)s)")
+    exp.add_argument("--build", action="append", required=True, metavar="LABEL=DIR",
+                     help="prepared build directory with a free label")
+    exp.add_argument("--generator", required=True, metavar="LABEL",
+                     help="--build label used to generate each save once")
+    exp.add_argument("--case", action="append", metavar="MODE",
+                     help="run only these cases (default: all)")
+    exp.add_argument("--output-dir", required=True, type=Path,
+                     help="external root for unique attempts")
+    exp.add_argument("--timeout", type=positive_int, default=120,
+                     help="wall limit per fixture run in seconds")
+    exp.add_argument("--jobs", type=positive_int, default=2)
 
     obs = sub.add_parser("observe", help="run the observer once on an existing savefile")
     obs.add_argument("--scenario", default=DEFAULT_SCENARIO,
@@ -753,6 +1201,8 @@ def main():
             return prepare(args)
         if args.command == "run":
             return compare(args)
+        if args.command == "explore":
+            return explore(args)
         return observe(args)
     except (OSError, ValueError, KeyError, TypeError, re.error,
             subprocess.CalledProcessError) as exc:
