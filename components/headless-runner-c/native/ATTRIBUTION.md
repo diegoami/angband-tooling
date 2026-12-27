@@ -3,11 +3,15 @@
 The original [measurement driver and observer](https://github.com/diegoami/patched-borg-c/tree/cc4c3e43aa0a863ad2fc4adab8f930277d181900/tools)
 are from diegoami/patched-borg-c at `cc4c3e43aa0a863ad2fc4adab8f930277d181900`.
 The original paths are `tools/measure-native.py`, `tools/native-observer.c`
-and `tools/native-observer.h`. The two observer sources retain their original
-contents and notices. The driver was adapted to archive a user-selected local
-Git revision, load its observer sources from this component and record harness
-provenance without an upstream Git checkout at runtime. The source project's
-in-place observer refresh command was omitted.
+and `tools/native-observer.h`. The two observer sources were initially retained with their original
+contents and notices; `native-observer.c` now also reseeds a loaded save
+from `BORG_MEASURE_SEED` at the first command boundary before play, activates
+Borg natively for a loaded save and skips startup `-more-` prompts before
+that boundary. The
+driver was adapted to archive a user-selected local Git revision, load its
+observer sources from this component, expose a bounded save-resume run and
+record harness provenance without an upstream Git checkout at runtime. The
+source project's in-place observer refresh command was omitted.
 
 The build and native result record `harness.source_revision` for the upstream
 origin and `harness.sha256` for the bundled Python driver used. The

@@ -2,6 +2,7 @@
  * Reads state and writes evidence. No gameplay actions or RNG draws. */
 #define ALLOW_BORG
 #include "angband.h"
+#include "game-event.h"
 #include "game-world.h"
 #include "player.h"
 #include "savefile.h"
@@ -22,8 +23,11 @@ static int32_t last_save = -10000;
 static bool started;
 static const char *directory;
 static bool checkpoints;
+static uint32_t measure_seed;
 /* Named play resumes a save and stops only at a command boundary.  Ordinary
- * measurement keeps its exact world-tick cap and never publishes a save. */
+ * measurement keeps its exact world-tick cap and never publishes a save.
+ * A loaded save keeps its world state but is reseeded from BORG_MEASURE_SEED
+ * at the first command boundary, before any turn or Borg decision. */
 static int32_t play_turns;
 static const char *final_save;
 static bool snapshot(const char *path);
@@ -43,6 +47,14 @@ static void state(const char *kind)
     fflush(trace);
 }
 
+static void measure_initstatus(game_event_type type, game_event_data *data, void *user)
+{
+    if (trace && getenv("BORG_MEASURE_LOAD") && data && data->message.msg) {
+        fprintf(trace, "INITSTATUS %s\n", data->message.msg);
+        fflush(trace);
+    }
+}
+
 void measure_init(void)
 {
     const char *seed = getenv("BORG_MEASURE_SEED");
@@ -50,6 +62,7 @@ void measure_init(void)
     if (!seed || !directory) quit("measurement environment missing");
     trace = fopen(format("%s/trace.txt", directory), "w");
     if (!trace) quit("measurement trace open failed");
+    event_add_handler(EVENT_INITSTATUS, measure_initstatus, NULL);
     cap = strtol(getenv("BORG_MEASURE_CAP"), NULL, 10);
     if (getenv("BORG_MEASURE_PLAY_TURNS")) {
         long requested = strtol(getenv("BORG_MEASURE_PLAY_TURNS"), NULL, 10);
@@ -64,7 +77,8 @@ void measure_init(void)
         if (!final_save) quit("visible-play final save missing");
     }
     checkpoints = !getenv("BORG_MEASURE_NO_SAVES");
-    Rand_state_init(strtoul(seed, NULL, 10));
+    measure_seed = strtoul(seed, NULL, 10);
+    Rand_state_init(measure_seed);
     Rand_quick = false;
     if (getenv("BORG_MEASURE_LOAD"))
         my_strcpy(savefile, getenv("BORG_MEASURE_LOAD"), sizeof(savefile));
@@ -82,6 +96,14 @@ static void finish(const char *outcome)
     if (borg_initialized) borg_write_map(false);
     fflush(trace);
     quit(NULL);
+}
+
+int measure_skip_prompt(void)
+{
+    /* A loaded save may display startup messages before the first command
+     * boundary, when Borg's input hook is not active yet.  Do not wait for a
+     * test-frontend key there. */
+    return !started && getenv("BORG_MEASURE_LOAD") != NULL;
 }
 
 void measure_tick(void)
@@ -113,6 +135,11 @@ void measure_boundary(void)
     char path[1024];
     if (!started) {
         started = true;
+        /* A loaded save may carry the old randomizer; the seed governs play. */
+        if (getenv("BORG_MEASURE_LOAD")) {
+            Rand_state_init(measure_seed);
+            Rand_quick = false;
+        }
         /* Isolate native autosaves from the named save until publication. */
         if (getenv("BORG_MEASURE_VISIBLE") || getenv("BORG_MEASURE_LOAD"))
             strnfmt(savefile, sizeof(savefile), "%s/autosave.save", directory);
@@ -137,13 +164,13 @@ void measure_boundary(void)
             if (option_name(i)) fprintf(trace, " %s=%d", option_name(i), player->opts.opt[i]);
         fprintf(trace, "\n");
         state("start");
-        if (play_turns) {
+        if (play_turns || getenv("BORG_MEASURE_LOAD")) {
             /* Native level-change autosaves must not overwrite the frozen
              * input used to reproduce this life. Publication is runner-owned. */
             strnfmt(savefile, sizeof(savefile), "%s/autosave.save", directory);
             player->noscore |= NOSCORE_BORG;
             borg_init();
-            if (borg_init_failure) quit("named-play Borg startup failed");
+            if (borg_init_failure) quit("Borg startup failed");
             measure_activate_borg();
         }
     }

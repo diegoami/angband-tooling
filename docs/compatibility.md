@@ -26,7 +26,8 @@ build's upstream Angband base is `574b618c3bfec595f3503a58f8e488b1c4ae3a46`.
 | Offline Zoo statistics | borg-rs `d75e17a5ae743114c9b745934d36721800216f45` | Angband in borg-rs `5e6cd07565d145d8d5044d4c31536318ba38f785`, tree `3ea7a65540064ba31fca43b12aee1b0d070b8f7f` | Rust runner 0.1.0 `angband-tooling/run/v1`, `fresh_run` | Absolute engine ticks | Verified with 2 real attempts (2 tick caps). [Zoo statistics M1 evidence](../components/zoo-report/README.md#runner-output-qualification) |
 | Offline Zoo statistics | Parametrized-Borg `c75c62e6f7dc5275136cfbfb9799795eacf4baec`, core `reborn` | Angband integration at the same commit, tree `061ad3b43f0c8766b426e4fd37cb384be575eb52` | Rust runner 0.2.0 `angband-tooling/run/v1`, `fresh_run` | Absolute engine ticks | Accepted by the v1 reader. Real-output qualification is pending. |
 | Offline Zoo statistics | Neo Borgs and historical Zoo producers | Varies by producer | Neo manifests and legacy Zoo JSONL | — | Outside M1 input support |
-| Named-save resume | Each C Borg at its fresh-run pin | Corresponding Angband revision | Save and resume hooks | — | Untested |
+| Named-save resume | Original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935` | Upstream Angband `c14fa18b0c94c29904ce834f243a5d2af1152935` | Native `SaveVNLA` preflight and C runner 0.5.0 `save_run`, absolute engine tick cap | Absolute engine ticks | Verified with scenario save `killpower662-cross.sav` (SHA-256 `7c2403313dd12d484968d5894c89bd4805f7861a5fecdeffec8a1e1cfb5f1935`, starting tick 1) at seed 42 and cap 50: reached tick 50 with 5 Borg decisions, exit 0, original save unchanged. Two runs produced byte-identical `native/trace.txt` (SHA-256 `5b842f3556237b724a14f8dd05e1e5e62c608ef46aa97210075c60e3d2e45136`); caps at/before the save tick, damaged or incompatible saves, and preflight-passing engine load rejection are reported with build and reason. [Commands and evidence](../components/headless-runner-c/README.md#starting-from-a-native-save) |
+| Named-save resume | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband in the patched-borg-c product tree at the same revision, upstream import `574b618c3bfec595f3503a58f8e488b1c4ae3a46` | Native `SaveVNLA` preflight and C runner 0.5.0 `save_run`, absolute engine tick cap | Absolute engine ticks | Verified with the same scenario save bytes at seed 42 and cap 50: reached tick 50 with 5 Borg decisions, exit 0, two runs produced byte-identical `native/trace.txt` (SHA-256 `c1fa7a5f58072d12489755dcc748a70e4e1d2a7d057698e5d36d3a26e5305923`) and the original save hash was unchanged. Fresh seeded runs without `--save` matched the previous fresh trace. A preflight-passing save with an invalid `object memory` count was rejected by the real engine with `Savefile corrupted - Couldn't load block object memory` recorded as `save_rejected`. [Commands and evidence](../components/headless-runner-c/README.md#starting-from-a-native-save) |
 | Terminal recording | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) at the same revision | Native test frontend and toolkit terminal hooks via `prepare --record`, plain legacy C JSONL | Absolute engine ticks | Verified on the recorder executable below. Seed 42, tick cap 1,000, 131 decisions, 158 frames and exit 0 from an unrelated directory with a read-only toolkit. [Reproduction](../components/headless-runner-c/README.md#c-recorder-milestone-1) |
 | Terminal recording | patched-borg-c `cc4c3e43aa0a863ad2fc4adab8f930277d181900` | Angband (patched-borg-c build) at the same revision | Observer-only build without terminal recording hooks | — | Unsupported. Exit 2 with a rebuild diagnostic before launch or output creation. |
 | Terminal recording | Other C Borg builds | Corresponding Angband revision | Recording hooks to qualify | — | Untested |
@@ -84,6 +85,16 @@ fetching disabled. The run manifest records the hash of the actual executable.
 | --- | --- |
 | patched-borg-c with toolkit terminal recording hooks | `ef50be2475b1a6a61157aed2799ac645d18d5561e19a7c1da6b0f8f636568639` |
 | patched-borg-c observer-only control | `ed2ce3c1f63e52ad02894f3b3afa098c5b0926e3d5fa31da8bbd4e71ffeccac0` |
+
+The fresh-run and recorder executable hashes above predate the 0.5.0
+save-run observer update. Existing pre-0.5.0 specimens remain usable for
+fresh runs and recording through the accepted previous observer/harness
+hashes, but a `--save` run requires re-preparing the specimen with 0.5.0.
+
+| C save-run qualification build (Linux x86-64, GCC 15.2.0, CMake 3.31.10) | Receipt SHA-256 | Executable SHA-256 |
+| --- | --- | --- |
+| patched-borg-c `cc4c3e43` `angband` | `f78cc391601e018f031d0ffb272b2ede0f31af90ecc37624b989813a111e4a07` | `3f86ff3b927dac459cfa961e8820ccbc2de3acbd55f00185ca11d33e38f538ac` |
+| angband `c14fa18b` `angband` (original C Borg) | `eb635c49a7b6bcb59e3bd9c5647e9b4ed81b64cde90b2e236bdd48c4e7fb738c` | `44dd10cfcbdbf08423bd05750fb2db725cd58c145d32f288527d1c4b1e80bc5e` |
 
 | Rust runner M1 implementation build (Linux x86-64, Debian GCC 14.2.0, Rust 1.100.1) | Executable SHA-256 |
 | --- | --- |
