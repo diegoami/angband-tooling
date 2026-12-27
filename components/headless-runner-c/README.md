@@ -1,7 +1,8 @@
 # headless-runner-c
 
 Run a fresh, seeded game with the original C Borg from vanilla Angband or
-explicitly select `patched-borg-c`. Both use the test frontend and the observer
+explicitly select `patched-borg-c`, or start a bounded run from a native C
+save. Both use the test frontend and the observer
 shipped with this component. The pinned patched-borg-c build also supports
 opt-in terminal recording.
 
@@ -86,6 +87,48 @@ All launches use local files. Keep each specimen with its build directory,
 since the specimen resolves the build path relative to its JSON file. The
 runner checks the pinned build receipt, executable and game data before launch.
 
+## Starting from a native save
+
+Add `--save FILE` to a run to start from an existing native `SaveVNLA`
+savefile instead of a fresh birth. The save is validated before any attempt
+is created: the native container header, block headers, known block names and
+versions, per-block checksums and the `misc` block's starting tick. A
+damaged or incompatible save exits 2 naming the selected build and reason,
+and `--turn-cap` is an absolute engine tick, so a cap at or before the save's
+starting tick is rejected the same way before output creation.
+
+```sh
+headless-runner-c --borg patched-borg-c --specimen "$work/patched-borg-c.json" \
+  --save "$work/source.sav" --seed 42 --turn-cap 50 \
+  --timeout 120 --stall-timeout 30 --output-dir "$work/save-results"
+```
+
+The save is copied into the attempt as `input.save` (artifact
+`starting_save`) and the original is read-only to the runner; the manifest
+records the original path and SHA-256, the copy and the parsed starting tick
+under `save`, and the run's `operation` is `save_run`. Loaded saves keep
+their world state but the randomizer is reseeded from `--seed` at the first
+command boundary, before any turn or Borg decision; `random_state` records
+`{"policy": "reseeded_from_seed", "applied_after_load": true}`. Startup
+message prompts are suppressed before that boundary so the test frontend
+does not wait for input. A save can therefore be replayed identically with
+the same build and `--seed`, and tried on either build; a build that cannot
+load it reports `save_rejected` with the build and reason. Fresh seeded runs
+without `--save` are unchanged (`fresh_run`).
+
+Qualified on Linux x86-64 with the pinned builds `patched-borg-c`
+`cc4c3e43aa0a863ad2fc4adab8f930277d181900` and original C Borg `c14fa18b0c94c29904ce834f243a5d2af1152935`:
+the scenario save `killpower662-cross.sav` (SHA-256
+`7c2403313dd12d484968d5894c89bd4805f7861a5fecdeffec8a1e1cfb5f1935`, starting
+tick 1) ran on both builds with `--seed 42 --turn-cap 50`, each reaching
+tick 50 with 5 Borg decisions and exit 0; the patched build repeated the
+run with byte-identical `native/trace.txt` (SHA-256
+`4ef825c5f9aa75bb2b3c7689af6dd8bf985917d2dabc38c0ac6af7608eba6e88`) and the
+original save hash was unchanged. A fresh run with the same seed and cap
+matched the pre-save-change trace. Caps at or before a save's starting tick
+and damaged, truncated, checksum-mismatched or unsupported-version saves
+were rejected before creating an output directory.
+
 ## C recorder Milestone 1
 
 From an unrelated directory, use an absolute path to your toolkit checkout and
@@ -149,8 +192,10 @@ ordinary headless play with either specimen.
 
 M1 qualifies fresh seeded terminal recording and offline text dumps on the
 pinned build. The seed configures the game and the harness continues to use
-the native system clock. Deterministic key replay, human takeover, named-save
-resume and interactive viewer panels have separate acceptance criteria.
+the native system clock. Deterministic key replay, human takeover and
+interactive viewer panels have separate acceptance criteria. `--save` may be
+combined with `--record`; the manifest then keeps operation `record` with
+the save fields.
 
 ## Verify a selector mismatch
 

@@ -5,7 +5,7 @@ with `--borg` and a local, pinned build with `--specimen`.
 
 | Component | Status |
 | --- | --- |
-| [headless-runner-c](components/headless-runner-c/README.md) | Seeded fresh runs with vanilla Angband by default and an explicit patched-borg-c option with [opt-in terminal recording](components/headless-runner-c/README.md#c-recorder-milestone-1) |
+| [headless-runner-c](components/headless-runner-c/README.md) | Seeded fresh runs with vanilla Angband by default and an explicit patched-borg-c option, bounded starts from native saves, with [opt-in terminal recording](components/headless-runner-c/README.md#c-recorder-milestone-1) |
 | [save-manager](components/save-manager/README.md) | Offline list, backup, verification, and separate restore of native Angband saves |
 | [death-report](components/death-report/README.md) | Offline Markdown reports from C runner natural deaths |
 | [cemetery-manager](components/cemetery-manager/README.md) | Offline death-case import, listing and retrieval in a plain directory |

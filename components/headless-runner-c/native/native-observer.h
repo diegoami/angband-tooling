@@ -4,6 +4,7 @@
 #define NATIVE_OBSERVER_H
 void measure_init(void);
 void measure_tick(void);
+int measure_skip_prompt(void);
 void measure_boundary(void);
 void measure_decision(void);
 void measure_end(void);

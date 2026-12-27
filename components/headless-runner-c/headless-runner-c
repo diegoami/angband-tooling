@@ -8,11 +8,13 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 ORIGINAL_BORG = "original-c-borg"
 PATCHED_BORG = "patched-borg-c"
 LEGACY_BORG = "better-borg-c"
@@ -52,6 +54,18 @@ LEGACY_ADAPTER = {
 SPECIMEN_SCHEMA = "angband-tooling/specimen/v1"
 RUN_SCHEMA = "angband-tooling/run/v1"
 CHECKOUT_ENTRY = "components/headless-runner-c/headless-runner-c"
+SAVE_FORMAT = "angband/native-vnla"
+SAVE_MAGIC = b"SaveVNLA"
+SAVE_BLOCK = struct.Struct("<16sIII")
+SAVE_BLOCKS = {
+    name: 1 for name in (
+        "description", "rng", "options", "messages", "monster memory",
+        "object memory", "quests", "player", "ignore", "misc", "artifacts",
+        "player hp", "player spells", "gear", "stores", "dungeon", "objects",
+        "monsters", "traps", "chunks", "history",
+    )
+}
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def read_object(path, raw=None):
@@ -68,6 +82,82 @@ def write_json(stream, value):
 
 def sha256(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def file_sha256(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def inspect_save(path):
+    """Validate a native SaveVNLA save and return its starting tick."""
+    try:
+        with Path(path).open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            if stream.read(len(SAVE_MAGIC)) != SAVE_MAGIC:
+                raise ValueError(
+                    "not a native Angband SaveVNLA savefile (header mismatch)")
+            offset = len(SAVE_MAGIC)
+            tick = None
+            seen_misc = False
+            while offset < size:
+                if size - offset < SAVE_BLOCK.size:
+                    raise ValueError("truncated native savefile block header")
+                stream.seek(offset)
+                raw = stream.read(SAVE_BLOCK.size)
+                name_raw, version, block_size, checksum = SAVE_BLOCK.unpack(raw)
+                if raw[15] != 0:
+                    raise ValueError("mangled native savefile block header")
+                name = name_raw.split(b"\0", 1)[0].decode("ascii", errors="replace")
+                expected = SAVE_BLOCKS.get(name)
+                if expected is None:
+                    raise ValueError(f"unsupported native save block {name!r}")
+                if version != expected:
+                    raise ValueError(
+                        f"unsupported native save block {name!r} version {version} "
+                        f"(need {expected})")
+                padded = (block_size + 3) & ~3
+                offset += SAVE_BLOCK.size
+                if offset + padded > size:
+                    raise ValueError(f"truncated native save block {name!r}")
+                data = stream.read(block_size)
+                if len(data) != block_size:
+                    raise ValueError(f"truncated native save block {name!r}")
+                if sum(data) & 0xFFFFFFFF != checksum:
+                    raise ValueError(f"native save block {name!r} checksum mismatch")
+                if name == "misc":
+                    if block_size < 17:
+                        raise ValueError(
+                            "native save misc block is too short for the starting tick")
+                    tick = struct.unpack_from("<i", data, 13)[0]
+                    if tick < 0:
+                        raise ValueError(f"invalid native save starting tick {tick}")
+                    seen_misc = True
+                offset += padded
+            if not seen_misc or tick is None:
+                raise ValueError("native savefile has no misc block")
+            return tick
+    except OSError as exc:
+        raise ValueError(f"cannot read savefile: {exc}") from None
+
+
+def save_rejection_reason(attempt):
+    markers = (
+        "Savefile is corrupted", "Savefile block can't be read",
+        "Savefile corrupted",
+        "Maybe try and load the savefile in an earlier version",
+        "Couldn't open savefile", "Broken savefile",
+    )
+    for relative in ("native/terminal.log", "harness.log"):
+        path = attempt / relative
+        if not path.is_file():
+            continue
+        text = ANSI.sub("", path.read_text(errors="replace"))
+        for line in text.splitlines():
+            stripped = line.strip()
+            if any(marker in stripped for marker in markers):
+                return stripped
+    return "the native engine did not reach the starting command boundary"
 
 
 def check_build(build, revision, expected_sha=None):
@@ -277,6 +367,26 @@ def run(args):
                 "Use headless-runner-c prepare --record to build a new specimen"
             )
     source = receipt.get("source_provenance") or {"kind": "unrecorded"}
+    save = args.save.resolve() if args.save else None
+    save_digest = None
+    starting_tick = None
+    if save:
+        if not save.is_file():
+            raise ValueError(f"No such savefile: {save}")
+        save_digest = file_sha256(save)
+        try:
+            starting_tick = inspect_save(save)
+        except ValueError as exc:
+            raise ValueError(
+                f"Save {save} is incompatible with build {borg['id']} at "
+                f"{revision}: {exc}"
+            ) from None
+        if args.turn_cap <= starting_tick:
+            raise ValueError(
+                f"--turn-cap {args.turn_cap} is at or before the save's starting "
+                f"tick {starting_tick} (absolute engine ticks) on build {borg['id']} "
+                f"at {revision}. Choose a cap greater than {starting_tick}"
+            )
 
     output.mkdir(parents=True, exist_ok=True)
     attempt = Path(tempfile.mkdtemp(prefix="attempt-", dir=output))
@@ -292,12 +402,21 @@ def run(args):
         "XDG_DATA_HOME": str(scratch / "data"),
         "XDG_STATE_HOME": str(scratch / "state"),
     }
+    save_copy = None
+    if save:
+        save_copy = attempt / "input.save"
+        shutil.copyfile(save, save_copy)
+        if (file_sha256(save_copy) != save_digest
+                or file_sha256(save) != save_digest):
+            raise ValueError(f"Could not copy the save unchanged: {save}")
     command = [
         sys.executable, "-I", "-B", str(HARNESS), "run",
         "--build", str(build), "--output", str(native), "--seed", str(args.seed),
         "--cap", str(args.turn_cap), "--timeout", str(args.timeout),
         "--stall-timeout", str(args.stall_timeout),
     ]
+    if save_copy:
+        command.extend(("--load", str(save_copy)))
     artifacts = {
         "harness_log": "harness.log",
         "native_result": "native/result.json",
@@ -307,7 +426,7 @@ def run(args):
     manifest = {
         "schema": RUN_SCHEMA,
         "attempt": attempt.name,
-        "operation": "fresh_run",
+        "operation": "save_run" if save_copy else "fresh_run",
         "tool": {"id": "headless-runner-c", "version": VERSION},
         "adapter": {**ADAPTER, "harness_sha256": sha256(HARNESS.read_bytes())},
         "engine": expected_engine,
@@ -337,6 +456,19 @@ def run(args):
             "respawn_winners": False,
         },
     }
+    if save_copy:
+        artifacts["starting_save"] = "input.save"
+        manifest["save"] = {
+            "format": SAVE_FORMAT,
+            "input": str(save),
+            "input_sha256": save_digest,
+            "copy": "input.save",
+            "starting_tick": starting_tick,
+        }
+        manifest["random_state"] = {
+            "policy": "reseeded_from_seed",
+            "applied_after_load": True,
+        }
     if args.record:
         command.append("--record")
         artifacts["terminal_frames"] = "native/frames.jsonl"
@@ -359,8 +491,22 @@ def run(args):
         manifest["error"] = str(exc)
     states = result.get("states") or []
     final = states[-1] if states else {}
+    rejection = None
+    if save_copy:
+        if file_sha256(save) != save_digest:
+            manifest["error"] = f"The input save changed during the run: {save}"
+        if save_copy.is_file() and file_sha256(save_copy) != save_digest:
+            manifest["error"] = (
+                f"The starting save copy changed during the run: {save_copy}")
+        if not states:
+            rejection = save_rejection_reason(attempt)
+            manifest["error"] = (
+                f"Build {borg['id']} at {revision} rejected save {save}: {rejection}")
+            manifest["save"]["rejection"] = rejection
+    outcome_status = (
+        "save_rejected" if rejection else result.get("outcome", "harness_failure"))
     manifest["outcome"] = {
-        "status": result.get("outcome", "harness_failure"),
+        "status": outcome_status,
         "engine_exit_code": result.get("exit_code"),
         "harness_exit_code": status,
         "start_tick": states[0].get("turn") if states else None,
@@ -377,6 +523,8 @@ def run(args):
         write_json(stream, manifest)
     outcome = manifest["outcome"]["status"]
     print(json.dumps({"attempt_dir": str(attempt), "outcome": outcome}))
+    if rejection:
+        print(f"headless-runner-c: {manifest['error']}", file=sys.stderr)
     if status or outcome not in ("turn_cap", "death", "completion"):
         print(f"Run ended with {outcome}. See {attempt / 'harness.log'}", file=sys.stderr)
         return 1
@@ -414,6 +562,7 @@ def main():
         parser.add_argument("--specimen", required=True, type=Path)
         parser.add_argument("--output-dir", required=True, type=Path, help="external root for unique attempts")
         parser.add_argument("--seed", required=True, type=int, help="unsigned 32-bit game seed")
+        parser.add_argument("--save", type=Path, help="native Angband savefile to start from")
         parser.add_argument("--turn-cap", required=True, type=int, help="absolute engine tick limit")
         parser.add_argument("--timeout", default=120, type=int, help="wall limit in seconds")
         parser.add_argument("--stall-timeout", default=30, type=int, help="observed progress timeout in seconds")

@@ -87,7 +87,7 @@ def prepare(args):
     if args.observe:
         for name in OBSERVER_FILES:
             (source / 'src' / name).write_bytes((ADAPTER_DIR / name).read_bytes())
-        for file in ('main.c', 'main-test.c', 'game-world.c', 'ui-game.c', 'borg/borg.c', 'borg/borg-io.c'):
+        for file in ('main.c', 'main-test.c', 'game-world.c', 'ui-game.c', 'ui-input.c', 'borg/borg.c', 'borg/borg-io.c'):
             p = source / 'src' / file
             p.write_text('#include "native-observer.h"\n' + p.read_text())
         replace(source / 'src/main.c', '\t/* Catch nasty signals */', '\tif (getenv("BORG_MEASURE_VISIBLE")) measure_init();\n\n\t/* Catch nasty signals */')
@@ -95,6 +95,8 @@ def prepare(args):
         replace(source / 'src/game-world.c', '\t\t\tturn++;', '\t\t\tturn++;\n\t\t\tmeasure_tick();')
         replace(source / 'src/ui-game.c', '\t\t\tpre_turn_refresh();', '\t\t\tmeasure_boundary();\n\t\t\tpre_turn_refresh();')
         replace(source / 'src/ui-game.c', '\t\tclose_game(true);', '\t\tmeasure_end();\n\t\tclose_game(true);')
+        replace(source / 'src/ui-input.c', 'if ((!OPT(player, auto_more)) && !keymap_auto_more)',
+                'if ((!OPT(player, auto_more)) && !keymap_auto_more && !measure_skip_prompt())')
         replace(source / 'src/borg/borg.c', 'while (!borg_think())', 'while (!(measure_decision(), borg_think()))')
         replace(source / 'src/borg/borg-io.c', '    /* Log the message */', '    measure_note(what);\n\n    /* Log the message */')
         # Named play invokes the same native activation routine without UI
@@ -249,7 +251,7 @@ def run(args):
     config = (config + '\n' if config is not None else '') + 'borg_cheat_death = FALSE\nborg_respawn_winners = FALSE\n'
     (out / 'user/borg.txt').write_text(config)
     birth_input = birth_keys(getattr(args, 'random_birth', False))
-    run_input = ('key space\nkey C-z\nkey space\nkey space\nkey y\nkey z\n' if args.load else birth_input)
+    run_input = ('key space\n' if args.load else birth_input)
     if play_turns:
         run_input = 'key space\n' if args.load else birth_input.split('key C-z')[0]
     (out / 'input.txt').write_text(run_input)
@@ -288,6 +290,9 @@ def run(args):
               'environment': {k: env[k] for k in ('BORG_MEASURE_SEED', 'BORG_MEASURE_CAP', 'BORG_MEASURE_DIR', 'LC_ALL', 'LANG', 'BORG_MEASURE_NO_SAVES', 'BORG_MEASURE_LOAD') if k in env},
               'build': manifest, 'frontend': 'test', 'run_kind':'headless-observer', 'character': 'unknown',
               'configuration_sha256': sha(out / 'user/borg.txt'), 'outcome': 'harness_failure'}
+    if args.load:
+        result['random_state'] = {'policy': 'reseeded_from_seed',
+                                  'applied_after_load': True, 'seed': args.seed}
     if args.record:
         result['terminal_frame_format'] = FRAME_FORMAT
     if play_turns:

@@ -9,7 +9,9 @@ creating an attempt or launching the engine.
 
 | Field | Meaning |
 | --- | --- |
-| `attempt`, `operation`, `tool`, `specimen` | Attempt directory name, operation, toolkit executable ID and version, and specimen path. Both runners emit `fresh_run`. The C recorder emits `record` and adds `recording.frame_format`. |
+| `attempt`, `operation`, `tool`, `specimen` | Attempt directory name, operation, toolkit executable ID and version, and specimen path. Both runners emit `fresh_run`. The C runner emits `save_run` when started from `--save`; the C recorder emits `record` and adds `recording.frame_format`. |
+| `save` | C `--save` runs only: `format` (`angband/native-vnla`), original `input` path and `input_sha256`, attempt-relative `copy` (`input.save`), and parsed `starting_tick`. |
+| `random_state` | C `--save` runs only: `policy` is `reseeded_from_seed` and `applied_after_load` is true; the saved RNG state is replaced from `--seed` at the first command boundary before any turn or Borg decision. Fresh runs keep their existing seed-at-start behavior and omit this field. |
 | `borg`, `engine`, `adapter` | Implementation and engine source pins, plus the harness, frontend, and hook identity. |
 | `build` | Build and source paths or provenance, receipt and executable hashes, compiler, and platform. Rust also supplies `binary_path`. Reborn supplies the probed C argument evaluation order in `c_argument_order`. |
 | `seed`, `stopping_rule` | Unsigned 32-bit seed, absolute engine tick cap, and wall and stall limits in seconds. Rust also records the exact-stop hook in `boundary`. |
@@ -40,7 +42,7 @@ Reborn uses the first logged Borg key as its start-tick observation.
 
 | Runner | Successful `outcome.status` values | Other outcomes |
 | --- | --- | --- |
-| C | `turn_cap`, `death`, `completion` | Includes `wall_timeout`, `stalled`, `crash`, `harness_failure`, and `recording_failure`. |
+| C | `turn_cap`, `death`, `completion` | Includes `wall_timeout`, `stalled`, `crash`, `harness_failure`, `recording_failure`, and `save_rejected`. |
 | Rust | `turn_cap`, `death` | Includes `wall_timeout`, `stalled`, `crash`, `interrupted`, and `harness_failure`. |
 
 Treat the outcome and exit codes together. A failed or interrupted run can
@@ -62,6 +64,18 @@ carry partial observations. Individual measurements can be null or absent.
 Target-specific fields are additive in v1. Consumers should allow unfamiliar
 fields and use the tool, target, and operation to determine which evidence is
 available. Existing borg-rs M1 specimens and build receipts remain valid.
+
+For C save runs, `outcome.start_tick` and `save.starting_tick` both report the
+parsed save tick; `outcome.start_tick` comes from the observer trace while
+`save.starting_tick` comes from the preflight `misc` block.
+`--turn-cap` is an absolute engine tick and must be greater than that tick.
+Saves are preflighted before an attempt: the SaveVNLA header, complete block
+boundaries, known block names and versions, block checksums and a usable
+`misc` tick are required. A rejection before launch exits 2 naming the build
+and reason without creating output. If the engine still rejects a save after
+launch, the C runner records outcome `save_rejected`, sets `error` to the
+build and captured reason, and adds `save.rejection`; the original save is
+left untouched and the disposable copy is under the attempt as `input.save`.
 
 Save Manager has its own offline backup receipt and provenance sidecar.
 [Save Manager schemas](save-backup-v1.md)
