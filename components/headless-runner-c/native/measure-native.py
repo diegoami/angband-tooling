@@ -372,7 +372,7 @@ def main():
     r.add_argument('--timeout', type=int, default=120)
     r.add_argument('--stall-timeout', type=int, default=30)
     r.add_argument('--random-birth', action='store_true', help='native random race and class for a NEW character; fixed cohort defaults unchanged')
-    r.add_argument('--load', type=Path, help='diagnostic load; continuation reproducibility is not assumed')
+    r.add_argument('--load', type=Path, help='native savefile to start from; loaded saves are reseeded from --seed at the first command boundary')
     r.add_argument('--record', action='store_true', help='write a legacy terminal frame stream')
     r.add_argument('--no-saves', action='store_true', help='observer non-interference control')
     args = p.parse_args()

@@ -42,7 +42,7 @@ Reborn uses the first logged Borg key as its start-tick observation.
 
 | Runner | Successful `outcome.status` values | Other outcomes |
 | --- | --- | --- |
-| C | `turn_cap`, `death`, `completion` | Includes `wall_timeout`, `stalled`, `crash`, `harness_failure`, `recording_failure`, and `save_rejected`. |
+| C | `turn_cap`, `death`, `completion` | Includes `wall_timeout`, `stalled`, `crash`, `harness_failure`, `recording_failure`, `save_changed`, and `save_rejected`. |
 | Rust | `turn_cap`, `death` | Includes `wall_timeout`, `stalled`, `crash`, `interrupted`, and `harness_failure`. |
 
 Treat the outcome and exit codes together. A failed or interrupted run can
@@ -67,15 +67,25 @@ available. Existing borg-rs M1 specimens and build receipts remain valid.
 
 For C save runs, `outcome.start_tick` and `save.starting_tick` both report the
 parsed save tick; `outcome.start_tick` comes from the observer trace while
-`save.starting_tick` comes from the preflight `misc` block.
-`--turn-cap` is an absolute engine tick and must be greater than that tick.
-Saves are preflighted before an attempt: the SaveVNLA header, complete block
-boundaries, known block names and versions, block checksums and a usable
-`misc` tick are required. A rejection before launch exits 2 naming the build
-and reason without creating output. If the engine still rejects a save after
-launch, the C runner records outcome `save_rejected`, sets `error` to the
-build and captured reason, and adds `save.rejection`; the original save is
-left untouched and the disposable copy is under the attempt as `input.save`.
+`save.starting_tick` comes from the preflight `misc` block. The runner
+cross-checks them after the run and records `save_changed` (exit 1) if the
+original or attempt copy changed, the ticks disagree, or the running copy no
+longer matches the recorded SHA-256. `--turn-cap` is an absolute engine tick
+and must be greater than that tick. Saves are preflighted before an attempt:
+the SaveVNLA header, complete block boundaries, known block names and
+versions, non-empty unique blocks, block checksums and a usable `misc` tick
+are required. This includes block checksums, which the native engine itself
+does not verify. A rejection before launch exits 2 naming the build and
+reason without creating output. If the engine still rejects a save after
+launch, the C runner requires positive evidence: a captured `INITSTATUS`
+loader note in `native/trace.txt` or the loader's terminal message. It then
+records outcome `save_rejected`, sets `error` to the build and captured
+reason, and adds `save.rejection`; it exits 1 because an attempt ran. Without
+such evidence (for example a timeout, crash, stalled run or harness preflight
+failure) the native outcome is kept, `manifest.error` surfaces the native
+error when present, and `native_phase` records a native preflight phase; the
+run is not reported as a save rejection. The original save is left untouched
+and the disposable copy is under the attempt as `input.save`.
 
 Save Manager has its own offline backup receipt and provenance sidecar.
 [Save Manager schemas](save-backup-v1.md)

@@ -32,10 +32,19 @@ OBSERVER_FILES = ("native-observer.c", "native-observer.h")
 RECORDER_FILES = ("terminal-recorder.c", "terminal-recorder.h")
 FRAME_FORMAT = "angband-tooling/legacy-c-frames/v1"
 PREVIOUS_HARNESS_HASHES = (
+    "5987fd58d5a8fb5d65735ad28836bfbcb48667cbc67332970f5e1a3810eb6e7e",
     "18836c9031c53102505f410a7b5cbdd729c92a214d9d868c0e08e70066b3310b",
     "e2dc894b852410fb457f941a849b0894353b15935104b0a439749bcaef82ccad",
     "9b0e4e636917160c164c3cd5d6ba5e515ff5f7f90dd150361cb2481939b3c57f",
 )
+PREVIOUS_OBSERVER_HASHES = {
+    "native-observer.c": (
+        "a601054b156076d43cb47d62a27a6040ab02e23b5d78875d93e163496665e900",
+    ),
+    "native-observer.h": (
+        "14a5f4576ae19203e482b6fb26d7b38ace0f3d06c54c0cc9f53ee0a60d74043a",
+    ),
+}
 ADAPTER = {
     "id": "patched-borg-c/measure-native",
     "version": 1,
@@ -89,8 +98,21 @@ def file_sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def current_digest(path):
+    try:
+        return file_sha256(path)
+    except OSError:
+        return None
+
+
 def inspect_save(path):
-    """Validate a native SaveVNLA save and return its starting tick."""
+    """Validate a native SaveVNLA save and return its starting tick.
+
+    Format reference: Angband src/savefile.c savers[]/loaders[] and
+    src/save.c wr_misc (s32 turn at offset 13) at the pinned C runner
+    revisions. The engine does not verify the stored checksum; this runner
+    does as an integrity gate.
+    """
     try:
         with Path(path).open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
@@ -99,7 +121,7 @@ def inspect_save(path):
                     "not a native Angband SaveVNLA savefile (header mismatch)")
             offset = len(SAVE_MAGIC)
             tick = None
-            seen_misc = False
+            seen = set()
             while offset < size:
                 if size - offset < SAVE_BLOCK.size:
                     raise ValueError("truncated native savefile block header")
@@ -116,6 +138,11 @@ def inspect_save(path):
                     raise ValueError(
                         f"unsupported native save block {name!r} version {version} "
                         f"(need {expected})")
+                if not block_size:
+                    raise ValueError(f"empty native save block {name!r}")
+                if name in seen:
+                    raise ValueError(f"duplicate native save block {name!r}")
+                seen.add(name)
                 padded = (block_size + 3) & ~3
                 offset += SAVE_BLOCK.size
                 if offset + padded > size:
@@ -132,9 +159,8 @@ def inspect_save(path):
                     tick = struct.unpack_from("<i", data, 13)[0]
                     if tick < 0:
                         raise ValueError(f"invalid native save starting tick {tick}")
-                    seen_misc = True
                 offset += padded
-            if not seen_misc or tick is None:
+            if "misc" not in seen or tick is None:
                 raise ValueError("native savefile has no misc block")
             return tick
     except OSError as exc:
@@ -142,22 +168,25 @@ def inspect_save(path):
 
 
 def save_rejection_reason(attempt):
+    """Return positive engine-side save-rejection evidence, or None."""
     markers = (
         "Savefile is corrupted", "Savefile block can't be read",
-        "Savefile corrupted",
+        "Savefile corrupted", "Couldn't load block",
         "Maybe try and load the savefile in an earlier version",
-        "Couldn't open savefile", "Broken savefile",
+        "Broken savefile", "Couldn't open savefile",
     )
-    for relative in ("native/terminal.log", "harness.log"):
+    for relative in ("native/trace.txt", "native/terminal.log", "harness.log"):
         path = attempt / relative
         if not path.is_file():
             continue
         text = ANSI.sub("", path.read_text(errors="replace"))
         for line in text.splitlines():
             stripped = line.strip()
+            if stripped.startswith("INITSTATUS "):
+                stripped = stripped[len("INITSTATUS "):].strip()
             if any(marker in stripped for marker in markers):
                 return stripped
-    return "the native engine did not reach the starting command boundary"
+    return None
 
 
 def check_build(build, revision, expected_sha=None):
@@ -171,15 +200,19 @@ def check_build(build, revision, expected_sha=None):
     if not isinstance(receipt.get("source_provenance", {}), dict):
         raise ValueError(f"{path} must record source_provenance as a JSON object")
     harness_hashes = (sha256(HARNESS.read_bytes()), *PREVIOUS_HARNESS_HASHES)
+    observer_hashes = {
+        name: (sha256((NATIVE / name).read_bytes()),
+               *PREVIOUS_OBSERVER_HASHES.get(name, ()))
+        for name in OBSERVER_FILES
+    }
     if (
         receipt.get("source_commit") != revision
         or receipt.get("harness_commit") != HARNESS_REVISION
         or receipt.get("complete") is not True
         or receipt.get("instrumented") is not True
-        or receipt.get("recording_schema")
         or not isinstance(tools, dict)
         or tools.get(HARNESS.name) not in harness_hashes
-        or any(tools.get(name) != sha256((NATIVE / name).read_bytes()) for name in OBSERVER_FILES)
+        or any(tools.get(name) not in observer_hashes[name] for name in OBSERVER_FILES)
     ):
         raise ValueError(
             f"{path} must describe a complete native observer build of {revision} "
@@ -356,6 +389,13 @@ def run(args):
     if not isinstance(expected, str) or len(expected) != 64:
         raise ValueError(f"{specimen} must pin 'build_receipt_sha256'. Use the pin command")
     receipt, digest = check_build(build, revision, expected)
+    current_observer = (
+        receipt["tools_sha256"].get(HARNESS.name) == sha256(HARNESS.read_bytes())
+        and all(
+            receipt["tools_sha256"].get(name) == sha256((NATIVE / name).read_bytes())
+            for name in OBSERVER_FILES
+        )
+    )
     if args.record:
         require_recorder_pin(args.borg, revision)
         if receipt.get("terminal_frame_format") != FRAME_FORMAT or any(
@@ -371,6 +411,11 @@ def run(args):
     save_digest = None
     starting_tick = None
     if save:
+        if not current_observer:
+            raise ValueError(
+                "Specimen build predates the 0.5.0 save-run observer and cannot "
+                "load a starting save. Re-prepare it with headless-runner-c prepare"
+            )
         if not save.is_file():
             raise ValueError(f"No such savefile: {save}")
         save_digest = file_sha256(save)
@@ -485,26 +530,41 @@ def run(args):
         native_result = attempt / artifacts["native_result"]
         if native_result.is_file():
             result = read_object(native_result)
-            if args.record and result.get("error"):
+            if result.get("error"):
                 manifest["error"] = result["error"]
     except (OSError, ValueError) as exc:
         manifest["error"] = str(exc)
     states = result.get("states") or []
     final = states[-1] if states else {}
+    if result.get("phase"):
+        manifest["native_phase"] = result["phase"]
+    integrity_error = None
     rejection = None
     if save_copy:
-        if file_sha256(save) != save_digest:
-            manifest["error"] = f"The input save changed during the run: {save}"
-        if save_copy.is_file() and file_sha256(save_copy) != save_digest:
-            manifest["error"] = (
+        if current_digest(save) != save_digest:
+            integrity_error = f"The input save changed during the run: {save}"
+        if current_digest(save_copy) != save_digest:
+            integrity_error = integrity_error or (
                 f"The starting save copy changed during the run: {save_copy}")
+        if states and states[0].get("turn") != starting_tick:
+            integrity_error = integrity_error or (
+                f"The save starting tick {starting_tick} disagrees with the "
+                f"engine's first observed tick {states[0].get('turn')}")
         if not states:
             rejection = save_rejection_reason(attempt)
-            manifest["error"] = (
-                f"Build {borg['id']} at {revision} rejected save {save}: {rejection}")
-            manifest["save"]["rejection"] = rejection
-    outcome_status = (
-        "save_rejected" if rejection else result.get("outcome", "harness_failure"))
+    if integrity_error:
+        if not manifest.get("error"):
+            manifest["error"] = integrity_error
+        outcome_status = "save_changed"
+    elif rejection:
+        rejection_error = (
+            f"Build {borg['id']} at {revision} rejected save {save}: {rejection}")
+        if not manifest.get("error"):
+            manifest["error"] = rejection_error
+        manifest["save"]["rejection"] = rejection
+        outcome_status = "save_rejected"
+    else:
+        outcome_status = result.get("outcome", "harness_failure")
     manifest["outcome"] = {
         "status": outcome_status,
         "engine_exit_code": result.get("exit_code"),
@@ -523,8 +583,9 @@ def run(args):
         write_json(stream, manifest)
     outcome = manifest["outcome"]["status"]
     print(json.dumps({"attempt_dir": str(attempt), "outcome": outcome}))
-    if rejection:
-        print(f"headless-runner-c: {manifest['error']}", file=sys.stderr)
+    if outcome in ("save_rejected", "save_changed"):
+        print(f"headless-runner-c: {manifest.get('error', outcome)}",
+              file=sys.stderr)
     if status or outcome not in ("turn_cap", "death", "completion"):
         print(f"Run ended with {outcome}. See {attempt / 'harness.log'}", file=sys.stderr)
         return 1

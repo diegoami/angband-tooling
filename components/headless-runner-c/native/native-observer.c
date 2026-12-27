@@ -2,6 +2,7 @@
  * Reads state and writes evidence. No gameplay actions or RNG draws. */
 #define ALLOW_BORG
 #include "angband.h"
+#include "game-event.h"
 #include "game-world.h"
 #include "player.h"
 #include "savefile.h"
@@ -46,6 +47,14 @@ static void state(const char *kind)
     fflush(trace);
 }
 
+static void measure_initstatus(game_event_type type, game_event_data *data, void *user)
+{
+    if (trace && getenv("BORG_MEASURE_LOAD") && data && data->message.msg) {
+        fprintf(trace, "INITSTATUS %s\n", data->message.msg);
+        fflush(trace);
+    }
+}
+
 void measure_init(void)
 {
     const char *seed = getenv("BORG_MEASURE_SEED");
@@ -53,6 +62,7 @@ void measure_init(void)
     if (!seed || !directory) quit("measurement environment missing");
     trace = fopen(format("%s/trace.txt", directory), "w");
     if (!trace) quit("measurement trace open failed");
+    event_add_handler(EVENT_INITSTATUS, measure_initstatus, NULL);
     cap = strtol(getenv("BORG_MEASURE_CAP"), NULL, 10);
     if (getenv("BORG_MEASURE_PLAY_TURNS")) {
         long requested = strtol(getenv("BORG_MEASURE_PLAY_TURNS"), NULL, 10);
@@ -160,7 +170,7 @@ void measure_boundary(void)
             strnfmt(savefile, sizeof(savefile), "%s/autosave.save", directory);
             player->noscore |= NOSCORE_BORG;
             borg_init();
-            if (borg_init_failure) quit("named-play Borg startup failed");
+            if (borg_init_failure) quit("Borg startup failed");
             measure_activate_borg();
         }
     }
