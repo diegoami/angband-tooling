@@ -1,0 +1,20 @@
+{
+  "name": "depth5-floating-eyes",
+  "description": "Synthetic depth-5 birth on borg-reborn-rs with two floating eyes placed near the player",
+  "borg": "borg-reborn-rs",
+  "options": {
+    "start_depth": 5,
+    "start_monsters": "floating_eye:2",
+    "seed": 42,
+    "turn_cap": 100
+  },
+  "cli": [
+    "--borg borg-reborn-rs",
+    "--specimen /path/to/reborn.json",
+    "--start-depth 5",
+    "--start-monsters floating_eye:2",
+    "--seed 42",
+    "--turn-cap 100",
+    "--output-dir /path/to/results"
+  ]
+}

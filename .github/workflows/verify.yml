@@ -28,3 +28,5 @@ jobs:
         run: python3 -B components/scenario-creator/test_scenario_creator.py
       - name: Test the C headless runner
         run: python3 -B components/headless-runner-c/test_headless_runner_c.py
+      - name: Test the Rust headless runner
+        run: python3 -B components/headless-runner-rust/test_headless_runner_rust.py

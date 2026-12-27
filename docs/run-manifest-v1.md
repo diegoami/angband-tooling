@@ -9,7 +9,8 @@ creating an attempt or launching the engine.
 
 | Field | Meaning |
 | --- | --- |
-| `attempt`, `operation`, `tool`, `specimen` | Attempt directory name, operation, toolkit executable ID and version, and specimen path. Both runners emit `fresh_run`. The C runner emits `save_run` when started from `--save`; the C recorder emits `record` and adds `recording.frame_format`. |
+| `attempt`, `operation`, `tool`, `specimen` | Attempt directory name, operation, toolkit executable ID and version, and specimen path. Both runners emit `fresh_run` for fresh starts. The C runner emits `save_run` when started from `--save`; the Rust runner emits `synthetic_run` for any save/depth/monster/character-record start; the C recorder emits `record` and adds `recording.frame_format`. |
+| `synthetic`, `starting_conditions` | Rust synthetic starts only: `synthetic: true` and `starting_conditions.synthetic: true`, plus requested starting conditions and input hashes (`save` with input path/SHA-256/attempt and harness copies; `start_build` with the same; `start_depth`; `start_monsters`). After a successful harness receipt, `starting_conditions.observed` records the summary's observed load/depth/monsters/build fields. Synthetic runs are excluded from natural fresh-run counts. |
 | `save` | C `--save` runs only: `format` (`angband/native-vnla`), original `input` path and `input_sha256`, attempt-relative `copy` (`input.save`), and parsed `starting_tick`. |
 | `random_state` | C `--save` runs only: `policy` is `reseeded_from_seed` and `applied_after_load` is true; the saved RNG state is replaced from `--seed` at the first command boundary before any turn or Borg decision. Fresh runs keep their existing seed-at-start behavior and omit this field. |
 | `borg`, `engine`, `adapter` | Implementation and engine source pins, plus the harness, frontend, and hook identity. |
@@ -64,6 +65,18 @@ carry partial observations. Individual measurements can be null or absent.
 Target-specific fields are additive in v1. Consumers should allow unfamiliar
 fields and use the tool, target, and operation to determine which evidence is
 available. Existing borg-rs M1 specimens and build receipts remain valid.
+
+Rust synthetic runs use `operation: "synthetic_run"` and `synthetic: true`.
+Their `starting_conditions` records the requested save (`input`,
+`input_sha256`, `copy`, `harness_copy`), `start_depth`, `start_monsters`, and
+`start_build` (`input`, `input_sha256`, `copy`, `harness_copy`), plus
+`observed` fields from the native summary after the run (for example
+`loaded`, `loaded_turn`, `start_depth`, `start_monsters_placed`,
+`synthetic_contract`, `start_build_sha256`). The borg-rs target supports only
+`--save`; it rejects depth, monsters and character-record starts before
+launch. Input copies are kept under the attempt; the original save and
+character record are read-only to the runner. Fresh runs without any of
+these options keep `operation: "fresh_run"` and omit synthetic fields.
 
 For C save runs, `outcome.start_tick` and `save.starting_tick` both report the
 parsed save tick; `outcome.start_tick` comes from the observer trace while
