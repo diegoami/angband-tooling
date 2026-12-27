@@ -2,7 +2,8 @@
 
 Generate a native C scenario save once, record its hash, and compare what
 the Borg does with disposable copies of those identical bytes on two
-pinned game builds. Ships one editable scenario (`killpower-662`) with
+pinned game builds. `explore` runs the same flow without build pins or
+expected outcomes against any prepared C builds. Ships one editable scenario (`killpower-662`) with
 its generator, observer and pinned Borg configuration; accept more
 scenarios by filesystem path.
 
@@ -95,6 +96,40 @@ receipts, binary hashes, the fixture source hashes as compiled, the save
 hashes, every observation, and the comparisons. Exit 0 when everything
 passes, 1 on an expectation mismatch, 2 on a rejection before any
 launch.
+
+```sh
+scenario-creator explore --scenario NAME|PATH --generator LABEL
+                         --build LABEL=DIR [--build ...]
+                         [--case MODE ...] [--timeout S] --output-dir ROOT
+```
+
+Runs an exploratory comparison against one or more prepared C builds with
+free labels; `--generator` names one of the `--build` labels. It still
+validates every receipt, executable, game data and exported source-tree
+hash through `check_build(manifest=None)`, which skips only the manifest's
+repository and revision pins. It generates each selected save once with
+the generator build and observes disposable copies of those exact bytes on
+every provided build, including the generator.
+
+Each appends an `attempt-*` directory containing the saves, profiles,
+logs and an `angband-tooling/scenario-exploration/v1` result with
+`mode: "exploratory"` and `operation: "scenario_exploration"` (never the
+pinned comparison schema or its `ok` field). The result records each
+build's receipt, engine/Borg identity and source provenance (including
+`{"kind": "local_checkout", "path": ...}` for `--source`), each build's
+fixture compile outcome, each generated save hash, and per build and case:
+whether the observer ran, setup/load status, exit code, native assertion
+summary and counts, save-copy integrity, and the observer's log lines and
+hashes. Pairwise comparisons record whether the logs are byte-identical
+and, when they differ, the unified diff lines; the command also prints the
+per-build lines and differing log lines. Exit 0 when every build compiled
+the fixture, every save was generated and every observer completed setup
+and load, regardless of assertion results or log differences; exit 1 when
+a setup or launch step failed (for example fixture compile, generator
+failure, timeout, load rejection or changed save copy), after completing
+the other builds where possible; exit 2 on invalid arguments or build
+receipts before creating an attempt. Like the pinned comparison it does
+not publish anywhere, and `run` remains the pinned qualification command.
 
 ```sh
 scenario-creator observe --scenario NAME|PATH --build LABEL=DIR --mode MODE
@@ -285,6 +320,55 @@ every rejection the toolkit's fixture tree and each generated save were
 re-hashed and unchanged (`2f85430f...` above); the disposable copy is
 quarantined in its own attempt directory.
 
+## Exploratory comparison (milestone 2)
+
+Qualified on Linux x86-64 with Python 3.14.4, GCC 15.2.0, CMake 3.31.10
+and Make 4.4.1 from `$work/unrelated`, with all builds, saves and results
+under the external work directory. Two prepared builds that are not pinned
+by `killpower-662` were compared through the bundled scenario:
+
+```sh
+"$runner" prepare --repo patched-borg-c \
+  --revision c06ea80861862434fbd4383876d0538cb3686bae \
+  --build "$work/product-build" --jobs 8
+"$runner" prepare --repo angband \
+  --revision df767401d73577d5164d635fe8203eb5c95d0470 \
+  --build "$work/vanilla-build" --jobs 8
+"$runner" explore --scenario killpower-662 --generator product \
+  --build "product=$work/product-build" \
+  --build "vanilla=$work/vanilla-build" \
+  --output-dir "$work/explore-out" --jobs 8
+```
+
+The command exited 0 with `setup_ok: true`: all 15 cases generated once
+(`cross` save SHA-256
+`7c2403313dd12d484968d5894c89bd4805f7861a5fecdeffec8a1e1cfb5f1935`)
+and all 30 observations loaded, reported `1/1 passed`, exited 0 and left
+their disposable copy unchanged. Every pairwise comparison reported
+`logs differ`, with the differing lines printed and stored in the result;
+for example `product`/`vanilla` `cross` showed:
+
+```text
+-  kill_power_matches_hp  KILLINFO k=1 race=floating eye maxhp=13 game_hp=1 borg_power=1 injury=90 attack_cap=2
++  kill_power_matches_hp  KILLINFO k=1 race=floating eye maxhp=13 game_hp=1 borg_power=2 injury=90 attack_cap=4
+-NOTE # Performing attack type 4 with value 4.
++NOTE # Performing attack type 4 with value 8.
+```
+
+Then a local, unpushed commit prepared with `--source` was observed too:
+the clone's `main` plus one local commit
+`beadc3a61585dda46b8007969c79877a439d61b3` prepared from
+`$work/local-checkout` (source binary SHA-256
+`cfd5aebbd79b0ed7ea2ec5ca04622d280147708f21bc0c4c47bd623d9da150ae`).
+The receipt recorded
+`"source_provenance": {"kind": "local_checkout", "path": ".../local-checkout"}`
+and `explore --case one --generator local --build local=... --build product=...`
+accepted it with exit 0, all observations OK and
+`local/product/one: byte-identical`. The offline test suite also covers
+fixture compile failure and save-load rejection reported for the affected
+build while the other build still completes (exit 1), and assertion
+failure or log differences leaving exit 0.
+
 ## Offline and read-only checks
 
 Prepare every build first (with `--source` for a local checkout of a
@@ -334,7 +418,10 @@ historical
   by the engine's own loader: `observe` reports a load rejection
   instead of a diagnosis of which block version differs.
 - The runner compares behavior through the fixture observer; it does
-  not measure population survival or progress, and `run` does not
-  publish anywhere. Attribution and the update owner are in
+  not measure population survival or progress, and neither `run` nor
+  `explore` publishes anywhere. `explore` reports observed differences
+  without deciding pass/fail and still requires a scenario manifest with
+  cases and fixture sources; only the build repository/revision pins and
+  expected patterns are ignored. Attribution and the update owner are in
   [ATTRIBUTION.md](ATTRIBUTION.md). See the [compatibility table](../../docs/compatibility.md)
   for qualified builds and operations.
