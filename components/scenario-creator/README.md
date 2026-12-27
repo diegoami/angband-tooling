@@ -60,6 +60,7 @@ must come from, and the runner rejects anything else.
 
 ```sh
 scenario-creator prepare [--repo patched-borg-c|angband] [--revision SHA]
+                         [--upstream-revision SHA]
                          [--source DIR] [--jobs N] --build DIR
 ```
 
@@ -73,7 +74,11 @@ tree is still the prepared state; an edit under the build's `source/src`
 after prepare is rejected instead of measured. Omit `--revision` to
 build the repository's current HEAD. The build directory is reusable:
 the fixture programs are recompiled from the active scenario before
-every comparison, under the same lock as the build itself. A failed
+every comparison, under the same lock as the build itself. `--upstream-revision`
+optionally records an upstream Angband base SHA in the receipt for builds
+whose tree does not carry it; `explore` records that in `engine.upstream_revision`
+(and also falls back to a scenario manifest build with the same repository
+and revision). A failed
 prepare leaves an incomplete build; remove the directory before
 retrying.
 
@@ -104,7 +109,8 @@ scenario-creator explore --scenario NAME|PATH --generator LABEL
 ```
 
 Runs an exploratory comparison against one or more prepared C builds with
-free labels; `--generator` names one of the `--build` labels. It still
+free labels; `--generator` names one of the `--build` labels, and build
+directories must be distinct. It still
 validates every receipt, executable, game data and exported source-tree
 hash through `check_build(manifest=None)`, which skips only the manifest's
 repository and revision pins. It generates each selected save once with
@@ -114,22 +120,31 @@ every provided build, including the generator.
 Each appends an `attempt-*` directory containing the saves, profiles,
 logs and an `angband-tooling/scenario-exploration/v1` result with
 `mode: "exploratory"` and `operation: "scenario_exploration"` (never the
-pinned comparison schema or its `ok` field). The result records each
+pinned comparison schema or its `ok` field). The result records the
+`timeout`/`jobs`, each
 build's receipt, engine/Borg identity and source provenance (including
 `{"kind": "local_checkout", "path": ...}` for `--source`), each build's
-fixture compile outcome, each generated save hash, and per build and case:
+fixture compile outcome and fixture/observer hashes, each generated save
+hash, and per build and case:
 whether the observer ran, setup/load status, exit code, native assertion
 summary and counts, save-copy integrity, and the observer's log lines and
 hashes. Pairwise comparisons record whether the logs are byte-identical
 and, when they differ, the unified diff lines; the command also prints the
-per-build lines and differing log lines. Exit 0 when every build compiled
-the fixture, every save was generated and every observer completed setup
-and load, regardless of assertion results or log differences; exit 1 when
-a setup or launch step failed (for example fixture compile, generator
-failure, timeout, load rejection or changed save copy), after completing
-the other builds where possible; exit 2 on invalid arguments or build
-receipts before creating an attempt. Like the pinned comparison it does
-not publish anywhere, and `run` remains the pinned qualification command.
+per-build lines and differing log lines. A comparison is unavailable
+(`identical: null` with a reason) for any build that did not run, errored,
+or has an empty or missing log. Fixture sources and binaries are re-hashed
+after each observation, marking the observation suspect if a concurrent
+scenario refresh changed them. Exit 0 when every build compiled the
+fixture, every save was generated and every observer loaded the save,
+exited 0, left its copy unchanged, reported a `finished: N/M passed`
+native assertion summary, and kept the fixture unchanged, regardless of
+whether that summary records failed assertions or logs differ; exit 1
+when a setup or launch step failed (for example fixture compile, generator
+failure, timeout, load rejection, changed save copy or changed fixture),
+after completing the other builds where possible; exit 2 on invalid
+arguments or build receipts before creating an attempt. Like the pinned
+comparison it does not publish anywhere, and `run` remains the pinned
+qualification command.
 
 ```sh
 scenario-creator observe --scenario NAME|PATH --build LABEL=DIR --mode MODE
