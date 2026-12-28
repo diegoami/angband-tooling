@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Run paired synthetic scenarios through two specimens of one Borg."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+TOOLKIT = Path(__file__).resolve().parents[2]
+SCHEMA = "angband-tooling/scenario-suite/v1"
+RESULT_SCHEMA = "angband-tooling/scenario-suite-result/v1"
+MEASURED = {"turn_cap", "death", "completion"}
+TIMED_OUT = {"wall_timeout", "stalled", "stall_timeout"}
+LIMITS = {"unit": "absolute engine ticks"}
+RUNNERS = {family: TOOLKIT / f"components/headless-runner-{family}/headless-runner-{family}"
+           for family in ("c", "rust")}
+
+
+def read_object(path):
+    value = json.loads(path.read_bytes())
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    return value
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def integer(value, low, high, field):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{field} must be an integer in {low}..{high}")
+    return value
+
+
+def specimens(left, right):
+    builds = {}
+    for side, path in (("left", left), ("right", right)):
+        path = path.resolve()
+        descriptor = read_object(path)
+        borg = descriptor.get("borg", {})
+        if not isinstance(borg, dict):
+            raise ValueError(f"{path} must identify the specimen's Borg")
+        revision = borg.get("revision", "")
+        family = descriptor.get("family")
+        receipt = descriptor.get("build_receipt_sha256", "")
+        if (descriptor.get("schema") != "angband-tooling/specimen/v1" or family not in RUNNERS
+                or not isinstance(borg.get("id"), str) or not re.fullmatch(r"[0-9a-f]{40}", revision)
+                or not re.fullmatch(r"[0-9a-f]{64}", receipt)):
+            raise ValueError(f"{path} must identify a pinned C or Rust specimen")
+        builds[side] = {"path": str(path), "family": family, "borg": borg,
+                        "build_receipt_sha256": receipt}
+    first, second = builds.values()
+    if (first["family"], first["borg"]["id"]) != (second["family"], second["borg"]["id"]):
+        raise ValueError("Both specimens must use the same Borg implementation and runner family")
+    if first["build_receipt_sha256"] == second["build_receipt_sha256"]:
+        raise ValueError("Choose two distinct specimen builds")
+    return builds
+
+
+def definition(path, borg):
+    spec = read_object(path)
+    if spec.get("schema") != SCHEMA or not isinstance(spec.get("cases"), list) or not spec["cases"]:
+        raise ValueError(f"{path} must declare {SCHEMA} and a nonempty cases list")
+    limits = {**LIMITS,
+              "turn_cap": integer(spec.get("turn_cap"), 2, 0x7FFFFFFF, "turn_cap"),
+              "wall_limit_seconds": integer(spec.get("timeout", 120), 1, 0x7FFFFFFF, "timeout"),
+              "stall_limit_seconds": integer(spec.get("stall_timeout", 30), 1, 0x7FFFFFFF, "stall_timeout")}
+    cases = {}
+    for entry in spec["cases"]:
+        name = entry["id"]
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", name) or name in cases:
+            raise ValueError(f"Invalid or duplicate case ID: {name!r}")
+        kind = set(entry) & {"save", "synthetic"}
+        if len(kind) != 1 or set(entry) != {"id", "seed", *kind}:
+            raise ValueError(f"Case {name!r} needs id, seed, and exactly one of save or synthetic")
+        start = {"seed": integer(entry["seed"], 0, 0xFFFFFFFF, f"{name} seed")}
+        if "save" in entry:
+            start["save"] = str((path.parent / entry["save"]).resolve())
+        else:
+            if borg != "borg-reborn-rs":
+                raise ValueError("Depth definitions require two Parametrized-Borg specimens")
+            synthetic = entry["synthetic"]
+            if not isinstance(synthetic, dict) or set(synthetic) - {"start_depth", "start_monsters", "start_build"}:
+                raise ValueError(f"Invalid synthetic definition for {name!r}")
+            start["start_depth"] = integer(synthetic.get("start_depth"), 1, 999, f"{name} start_depth")
+            if "start_monsters" in synthetic:
+                if not isinstance(synthetic["start_monsters"], str):
+                    raise ValueError(f"{name} start_monsters must be text")
+                start["start_monsters"] = synthetic["start_monsters"]
+            if "start_build" in synthetic:
+                start["start_build"] = str((path.parent / synthetic["start_build"]).resolve())
+        cases[name] = start
+    return cases, limits
+
+
+def stage_start(case_dir, start):
+    arguments = []
+    expected = {}
+    for option in ("save", "start_depth", "start_monsters", "start_build"):
+        if option not in start:
+            continue
+        value = start[option]
+        if option in ("save", "start_build"):
+            source = Path(value)
+            staged = case_dir / ("input.save" if option == "save" else "start.build")
+            raw = source.read_bytes()
+            staged.write_bytes(raw)
+            staged.chmod(0o400)
+            expected[option] = {"input_sha256": digest(raw)}
+            value = staged
+        else:
+            expected[option] = value
+        arguments.extend(("--" + option.replace("_", "-"), str(value)))
+    return arguments, expected
+
+
+def run_cell(root, cell_dir, build, seed, limits, arguments, expected):
+    cell_dir.mkdir()
+    output = cell_dir / "runs"
+    log = cell_dir / "runner.log"
+    command = [sys.executable, "-B", str(RUNNERS[build["family"]]),
+               "--specimen", build["path"], "--borg", build["borg"]["id"],
+               "--seed", str(seed), "--turn-cap", str(limits["turn_cap"]),
+               "--timeout", str(limits["wall_limit_seconds"]),
+               "--stall-timeout", str(limits["stall_limit_seconds"]),
+               "--output-dir", str(output), *arguments]
+    try:
+        with open("/tmp/angband-validation.lock", "a") as lock, log.open("w", encoding="utf-8") as stream:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            code = subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL,
+                                  stdout=stream, stderr=subprocess.STDOUT, check=False).returncode
+    except OSError as exc:
+        return {"status": "failed", "reason": str(exc)}
+    cell = {"runner_exit_code": code, "log": str(log.relative_to(root))}
+    manifests = list(output.glob("attempt-*/manifest.json"))
+    try:
+        if len(manifests) != 1:
+            raise ValueError(f"Expected one runner manifest, found {len(manifests)}")
+        path = manifests[0]
+        manifest = read_object(path)
+        outcome = manifest["outcome"]["status"]
+        manifest_limits = manifest["stopping_rule"]
+        if not isinstance(manifest_limits, dict):
+            raise ValueError("Runner manifest has no stopping-rule object")
+        if build["family"] == "c":
+            operation = "save_run"
+            observed = {"save": {"input_sha256": manifest["save"]["input_sha256"]}}
+        else:
+            operation = "synthetic_run"
+            conditions = manifest["starting_conditions"]
+            observed = {}
+            for key, value in expected.items():
+                actual = conditions[key]
+                observed[key] = {"input_sha256": actual["input_sha256"]} if isinstance(value, dict) else actual
+        matched = (manifest["schema"] == "angband-tooling/run/v1"
+                   and manifest["operation"] == operation and manifest["borg"] == build["borg"]
+                   and manifest["build"]["receipt_sha256"] == build["build_receipt_sha256"]
+                   and manifest["seed"] == seed and observed == expected
+                   and all(manifest_limits.get(key) == value for key, value in limits.items()))
+        cell.update(manifest=str(path.relative_to(root)), outcome=outcome,
+                    starting_conditions=observed, stopping_rule=manifest_limits,
+                    evidence_matches=matched)
+        if outcome in TIMED_OUT:
+            cell["status"] = "timed_out"
+        elif outcome == "save_rejected" or code == 2:
+            cell["status"] = "rejected"
+        elif outcome in MEASURED and code == 0 and matched:
+            cell["status"] = "measured"
+        else:
+            cell["status"] = "failed"
+        if not matched:
+            cell["reason"] = "Runner evidence differs from the planned specimen, start, or limits"
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        cell.update(status="rejected" if code == 2 else "failed", reason=str(exc))
+    return cell
+
+
+def write_report(root, receipt):
+    path = root / "suite.json"
+    pending = path.with_suffix(".tmp")
+    pending.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    pending.replace(path)
+
+
+def run(args):
+    suite_path = args.suite.resolve()
+    builds = specimens(args.left, args.right)
+    cases, limits = definition(suite_path, builds["left"]["borg"]["id"])
+    output = args.output_dir.resolve()
+    if any((path / "components/scenario-suite/scenario-suite").is_file() for path in (output, *output.parents)):
+        raise ValueError("Choose an output directory outside the toolkit checkout")
+    output.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="suite-", dir=output))
+    pairs = {name: {"start": start, "cells": {side: {"status": "planned"} for side in builds},
+                    "comparison": {"status": "planned"}} for name, start in cases.items()}
+    receipt = {"schema": RESULT_SCHEMA, "operation": "scenario_suite", "synthetic": True,
+               "suite": str(suite_path), "specimens": builds, "stopping_rule": limits, "pairs": pairs}
+    write_report(root, receipt)
+    for name, pair in pairs.items():
+        case_dir = root / name
+        case_dir.mkdir()
+        try:
+            arguments, expected = stage_start(case_dir, pair["start"])
+            pair["expected_start"] = expected
+        except OSError as exc:
+            pair["cells"] = {side: {"status": "rejected", "reason": str(exc)} for side in builds}
+        else:
+            for side, build in builds.items():
+                pair["cells"][side] = run_cell(root, case_dir / side, build,
+                                               pair["start"]["seed"], limits, arguments, expected)
+                write_report(root, receipt)
+        left, right = pair["cells"].values()
+        if (left["status"] == right["status"] == "measured"
+                and left["stopping_rule"] == right["stopping_rule"]):
+            pair["comparison"] = {"status": "compared", "left": left["outcome"], "right": right["outcome"]}
+        else:
+            pair["comparison"] = {"status": "unavailable", "left": left["status"], "right": right["status"]}
+            if left["status"] == right["status"] == "measured":
+                pair["comparison"]["reason"] = "Runner stopping rules differ"
+        write_report(root, receipt)
+    lines = ["# Paired synthetic scenarios", "", "| Case | Left | Right | Comparison |", "| --- | --- | --- | --- |"]
+    for name, pair in pairs.items():
+        cell_labels = [cell["outcome"] if cell["status"] == "measured" else cell["status"]
+                       for cell in pair["cells"].values()]
+        lines.append(f"| {name} | {cell_labels[0]} | {cell_labels[1]} | {pair['comparison']['status']} |")
+    (root / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(root / "suite.json")
+    return 0 if all(pair["comparison"]["status"] == "compared" for pair in pairs.values()) else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", required=True, type=Path)
+    parser.add_argument("--left", required=True, type=Path, help="first specimen JSON")
+    parser.add_argument("--right", required=True, type=Path, help="second specimen JSON")
+    parser.add_argument("--output-dir", required=True, type=Path, help="external directory for attempts and reports")
+    args = parser.parse_args()
+    try:
+        return run(args)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"scenario-suite: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

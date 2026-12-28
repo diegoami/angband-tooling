@@ -38,6 +38,8 @@ jobs:
         run: python3 -B components/legacy-c-frame-viewer/test_view_recorded_frames.py
       - name: Test the scenario creator
         run: python3 -B components/scenario-creator/test_scenario_creator.py
+      - name: Test paired scenario suites
+        run: python3 -B components/scenario-suite/test_scenario_suite.py
       - name: Test Save Manager
         run: python3 -B components/save-manager/test_save_manager.py
       - name: Test the C headless runner
