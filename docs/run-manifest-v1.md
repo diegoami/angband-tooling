@@ -77,6 +77,9 @@ Their `starting_conditions` records the requested save (`input`,
 launch. Input copies are kept under the attempt; the original save and
 character record are read-only to the runner. Fresh runs without any of
 these options keep `operation: "fresh_run"` and omit synthetic fields.
+`configuration.birth` describes the requested starting method for Rust
+synthetic runs, whether a supplied save, a build record, or a synthetic
+birth at the requested depth. The native summary carries observed evidence.
 
 For C save runs, `outcome.start_tick` and `save.starting_tick` both report the
 parsed save tick; `outcome.start_tick` comes from the observer trace while

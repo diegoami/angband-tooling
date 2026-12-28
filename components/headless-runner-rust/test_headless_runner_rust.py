@@ -253,6 +253,7 @@ class HeadlessRunnerRustTests(unittest.TestCase):
         attempt, manifest, invoked = self.attempt(result)
         self.assertEqual(manifest["operation"], "synthetic_run")
         self.assertTrue(manifest["synthetic"])
+        self.assertEqual(manifest["configuration"]["birth"], "character loaded from supplied save")
         self.assertEqual(manifest["tool"]["version"], "0.3.0")
         self.assertEqual(manifest["starting_conditions"]["save"], {
             "input": str(save.resolve()),
@@ -280,6 +281,7 @@ class HeadlessRunnerRustTests(unittest.TestCase):
         _, manifest, invoked = self.attempt(result)
         self.assertEqual(manifest["operation"], "synthetic_run")
         self.assertTrue(manifest["synthetic"])
+        self.assertEqual(manifest["configuration"]["birth"], "synthetic birth at requested depth")
         conditions = manifest["starting_conditions"]
         self.assertEqual(conditions["start_depth"], 5)
         self.assertEqual(conditions["start_monsters"], "floating_eye:2")
@@ -298,6 +300,8 @@ class HeadlessRunnerRustTests(unittest.TestCase):
             output="reborn-record-out")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         attempt, manifest, invoked = self.attempt(result)
+        self.assertEqual(manifest["configuration"]["birth"],
+                         "synthetic character from supplied build record")
         conditions = manifest["starting_conditions"]
         self.assertEqual(conditions["start_build"], {
             "input": str(record.resolve()),
@@ -323,6 +327,8 @@ class HeadlessRunnerRustTests(unittest.TestCase):
             self.assertEqual(manifest["operation"], "fresh_run")
             self.assertNotIn("synthetic", manifest)
             self.assertNotIn("starting_conditions", manifest)
+            self.assertEqual(manifest["configuration"]["birth"],
+                             "fixed Human Warrior via borgh scripted native UI")
             if borg == "borg-rs":
                 self.assertEqual(invoked["flags"], "-")
                 self.assertIn("-exact-turns", invoked["extras"])
@@ -353,6 +359,10 @@ class HeadlessRunnerRustTests(unittest.TestCase):
         symlink.symlink_to(record)
         large = self.work / "large.build"
         large.write_bytes(b"x" * 16385)
+        save = self.work / "input.sav"
+        save.write_bytes(b"SaveVNLA-stub-save")
+        empty_save = self.work / "empty.sav"
+        empty_save.touch()
         probes = (
             (["--start-depth", "0"], "--start-depth must be 1..999"),
             (["--start-depth", "1000"], "--start-depth must be 1..999"),
@@ -372,6 +382,9 @@ class HeadlessRunnerRustTests(unittest.TestCase):
             (["--start-depth", "5", "--start-build", str(large)],
              "record too large"),
             (["--save", str(self.work / "absent.sav")], "No such savefile"),
+            (["--save", str(empty_save)], "Savefile is empty"),
+            (["--save", str(save), "--start-depth", "5"],
+             "--start-depth cannot be combined with --save"),
         )
         for index, (arguments, message) in enumerate(probes):
             output = self.work / f"invalid-{index}"
@@ -379,6 +392,29 @@ class HeadlessRunnerRustTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, arguments)
             self.assertIn(message, result.stderr)
             self.assertFalse(output.exists(), arguments)
+
+    def test_native_path_length_preflight_covers_synthetic_inputs(self):
+        save = self.work / "input.sav"
+        save.write_bytes(b"SaveVNLA-stub-save")
+        record = self.work / "character.build"
+        record.write_bytes(b"record")
+        probes = (
+            (["--save", str(save)], "native/save/input.save"),
+            (["--start-depth", "5", "--start-build", str(record)], "native/start.build"),
+        )
+        for arguments, native_path in probes:
+            with self.subTest(native_path=native_path):
+                parent = self.work / ("a" * 220)
+                suffix = f"/attempt-12345678/{native_path}"
+                remaining = 511 - len(os.fsencode(parent)) - len(suffix) - 1
+                output = parent / ("b" * remaining)
+                self.assertEqual(len(os.fsencode(output)) + len(suffix), 511)
+                self.assertLess(len(os.fsencode(output / "attempt-12345678/native/archive")), 511)
+                result = self.command("borg-reborn-rs", *arguments, output=output)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(f"Choose a shorter native path without '=': {output}{suffix}",
+                              result.stderr)
+                self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

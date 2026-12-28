@@ -156,8 +156,8 @@ selected project's own `harness/run.sh`:
 
 | Option | borg-rs `d75e17a5` | Parametrized-Borg `c75c62e6` |
 | --- | --- | --- |
-| `--save FILE` | yes | yes |
-| `--start-depth N` | rejected before output | yes, `1..999` |
+| `--save FILE` | yes, nonempty file | yes, nonempty file |
+| `--start-depth N` | rejected before output | yes, `1..999`, incompatible with `--save` |
 | `--start-monsters SPEC` | rejected before output | yes, requires depth or save |
 | `--start-build FILE` | rejected before output | yes, requires `--start-depth` |
 
@@ -177,9 +177,10 @@ attempt copy and harness copy). After a successful harness receipt, the
 summary's observed starting fields (`loaded`, `loaded_turn`,
 `synthetic_contract`, `start_depth`, `initial_depth`, `start_build`,
 `start_build_sha256`, `dungeon_mode`, `start_monsters`, requested/placed
-counts) are recorded under `starting_conditions.observed`. Fresh runs keep
-`operation: "fresh_run"` and no synthetic fields, so synthetic runs are never
-counted with natural fresh runs.
+counts) are recorded under `starting_conditions.observed`.
+`configuration.birth` identifies the requested starting method for a synthetic
+run. Fresh runs retain the fixed Human Warrior birth description and
+`operation: "fresh_run"`. Natural-run statistics exclude synthetic starts.
 
 The small example definition in
 [`examples/depth5-monsters.json`](examples/depth5-monsters.json) maps to:
