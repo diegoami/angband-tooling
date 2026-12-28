@@ -1,0 +1,102 @@
+{
+  "schema": "angband-tooling/scenario/v1",
+  "name": "statcurse-645",
+  "issue": "https://github.com/diegoami/neo-angband-tracker/issues/645",
+  "repositories": {
+    "patched-borg-c": "https://github.com/diegoami/patched-borg-c"
+  },
+  "builds": {
+    "base": {
+      "repository": "patched-borg-c",
+      "revision": "23450e8f407471083b1d6e5f54cf123b432933ca"
+    },
+    "fix": {
+      "repository": "patched-borg-c",
+      "revision": "f2a0d41023c388f55776f5f078190ca60df6a5f8"
+    }
+  },
+  "borg_config": "borg.txt",
+  "generator": "base",
+  "provenance": {
+    "scenario_repository": "https://github.com/diegoami/angband-scenarios",
+    "scenario_revision": "42292ec145c7a7c1b1358ef42a28c7369c84382e",
+    "scenario_path": "statcurse-645",
+    "borg_config_repository": "https://github.com/diegoami/neo-angband-tracker",
+    "borg_config_revision": "b76ab4e30fa36eb4c4de0e1a850733b41f96c817",
+    "borg_config_path": "docs/audit/c-reports/statcurse-645/profile/borg.txt"
+  },
+  "cases": {
+    "weak": {
+      "save": "statcurse645-weak.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME stats_ok=0 carry=2400$",
+            "STATINFO stat=STR borg=38 game=10 match=0$",
+            "^CURSEINFO weak=0 clum=0 sick=0 dull=0 str_index=17 carry=2400$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME stats_ok=1 carry=1200$",
+            "STATINFO stat=STR borg=10 game=10 match=1$",
+            "^CURSEINFO weak=1 clum=0 sick=0 dull=0 str_index=7 carry=1200$"
+          ]
+        }
+      }
+    },
+    "sickly": {
+      "save": "statcurse645-sickly.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME stats_ok=0 carry=2400$",
+            "STATINFO stat=STR borg=38 game=15 match=0$",
+            "STATINFO stat=DEX borg=18 game=13 match=0$",
+            "STATINFO stat=CON borg=18 game=13 match=0$",
+            "^CURSEINFO weak=0 clum=0 sick=0 dull=0 str_index=17 carry=2400$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME stats_ok=1 carry=1700$",
+            "STATINFO stat=STR borg=15 game=15 match=1$",
+            "STATINFO stat=DEX borg=13 game=13 match=1$",
+            "STATINFO stat=CON borg=13 game=13 match=1$",
+            "^CURSEINFO weak=0 clum=0 sick=1 dull=0 str_index=12 carry=1700$"
+          ]
+        }
+      }
+    },
+    "plain": {
+      "save": "statcurse645-plain.sav",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME stats_ok=1 carry=2400$",
+            "^CURSEINFO weak=0 clum=0 sick=0 dull=0 str_index=17 carry=2400$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME stats_ok=1 carry=2400$",
+            "^CURSEINFO weak=0 clum=0 sick=0 dull=0 str_index=17 carry=2400$"
+          ]
+        }
+      }
+    }
+  },
+  "identical_logs": [
+    [
+      "base",
+      "fix",
+      "plain"
+    ]
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "schema": "angband-tooling/scenario/v1",
+  "name": "flowkillhall-98",
+  "issue": "https://github.com/diegoami/neo-angband-tracker/issues/98",
+  "repositories": {
+    "patched-borg-c": "https://github.com/diegoami/patched-borg-c"
+  },
+  "builds": {
+    "base": {
+      "repository": "patched-borg-c",
+      "revision": "9ca986616cca66fe0f09de2b4cdc48591f94d33d"
+    },
+    "fix": {
+      "repository": "patched-borg-c",
+      "revision": "2c96f8d3a4de74649857c4a36758ad62fc309f7e"
+    }
+  },
+  "borg_config": "borg.txt",
+  "generator": "base",
+  "provenance": {
+    "scenario_repository": "https://github.com/diegoami/angband-scenarios",
+    "scenario_revision": "42292ec145c7a7c1b1358ef42a28c7369c84382e",
+    "scenario_path": "flowkillhall-98",
+    "borg_config_repository": "https://github.com/diegoami/neo-angband-tracker",
+    "borg_config_revision": "869b4990abcfbb43cb4b769a79b6d789cb83ba82",
+    "borg_config_path": "docs/audit/c-reports/flowkillhall-98/borg.txt"
+  },
+  "cases": {
+    "leak": {
+      "save": "fk98-leak",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME flowed=0$",
+            "^DECISION rc=0 key=0 goal=",
+            "^STATE targets=0 "
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME flowed=1$",
+            "^DECISION rc=1 key=56 goal=",
+            "^STATE targets=1 "
+          ]
+        }
+      }
+    },
+    "reverse": {
+      "save": "fk98-reverse",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME flowed=1$",
+            "^DECISION rc=1 key=50 goal=",
+            "^STATE targets=1 "
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME flowed=1$",
+            "^DECISION rc=1 key=50 goal=",
+            "^STATE targets=1 "
+          ]
+        }
+      }
+    },
+    "hall": {
+      "save": "fk98-hall",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME flowed=1$",
+            "^DECISION rc=1 key=54 goal=",
+            "^STATE targets=1 "
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME flowed=0$",
+            "^DECISION rc=0 key=0 goal=",
+            "^STATE targets=0 "
+          ]
+        }
+      }
+    },
+    "hallctl": {
+      "save": "fk98-hallctl",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME flowed=1$",
+            "^DECISION rc=1 key=52 goal=",
+            "^STATE targets=1 "
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME flowed=1$",
+            "^DECISION rc=1 key=52 goal=",
+            "^STATE targets=1 "
+          ]
+        }
+      }
+    }
+  },
+  "identical_logs": [
+    [
+      "base",
+      "fix",
+      "reverse"
+    ],
+    [
+      "base",
+      "fix",
+      "hallctl"
+    ]
+  ]
+}

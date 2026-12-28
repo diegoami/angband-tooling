@@ -319,7 +319,7 @@ def run_fixture(game, phase, scratch, profile, mode, save, log, timeout):
     for key in ("KP_SEED", "KP_SAVE_SEED"):
         env.pop(key, None)
     try:
-        with open(log, "wb") as stream:
+        with locked(), open(log, "wb") as stream:
             result = subprocess.run([str(binary), "-v"], cwd=game, env=env,
                                     stdout=stream, stderr=subprocess.STDOUT,
                                     stdin=subprocess.DEVNULL, timeout=timeout, check=False)
@@ -417,8 +417,14 @@ def prepare(args):
         provenance = ({"kind": "git_remote", "url": source_url} if source_url
                       else {"kind": "local_checkout", "path": str(source)})
         (exported / "version").write_text(f"-g{commit[:12]}")
-        with (exported / "CMakeLists.txt").open("a", encoding="utf-8") as cmake:
-            cmake.write(f'\ninclude("{TARGETS}")\n')
+        cmake = exported / "CMakeLists.txt"
+        source_cmake = cmake.read_text(encoding="utf-8")
+        # Older Angband revisions default to X11 unless a graphical frontend
+        # was selected, even when the test frontend is explicitly enabled.
+        fallback = "if((NOT SUPPORT_GCU_FRONTEND) AND (NOT SUPPORT_SDL_FRONTEND)"
+        source_cmake = source_cmake.replace(
+            fallback, fallback.replace("if(", "if((NOT SUPPORT_TEST_FRONTEND) AND ", 1), 1)
+        cmake.write_text(source_cmake + f'\ninclude("{TARGETS}")\n', encoding="utf-8")
         fixture = build / "build" / "fixture"
         fixture.mkdir(parents=True)
         for name in FIXTURE_SOURCES:
