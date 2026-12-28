@@ -1,5 +1,6 @@
 """Exercise the suite CLI with local specimen and runner stubs."""
 
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -21,6 +22,7 @@ for key in ('specimen', 'borg', 'output-dir', 'save', 'start-depth', 'start-mons
     parser.add_argument('--' + key)
 for key in ('seed', 'turn-cap', 'timeout', 'stall-timeout'):
     parser.add_argument('--' + key, type=int)
+parser.add_argument('--keep-save-rng', action='store_true')
 args = parser.parse_args()
 if args.seed == 2:
     parser.exit(2, 'invalid save')
@@ -43,6 +45,10 @@ if args.save:
     if args.seed == 7 and not left:
         save = '0' * 64
     manifest.update(operation='save_run', save={'input_sha256': save})
+    if args.keep_save_rng:
+        manifest['save']['starting_tick'] = 10
+        manifest['outcome']['start_tick'] = 10
+        manifest['random_state'] = {'policy': 'preserve_loaded_engine_rng', 'applied_after_load': False}
 else:
     record = hashlib.sha256(Path(args.start_build).read_bytes()).hexdigest()
     manifest.update(operation='synthetic_run', starting_conditions={
@@ -71,14 +77,17 @@ class ScenarioSuiteTests(unittest.TestCase):
         (self.root / "character.build").write_bytes(b"character record")
 
     def run_suite(self, cases, family="c", borg="patched-borg-c", right_borg=None):
+        suite = self.root / "suite.json"
+        suite.write_text(json.dumps({"schema": "angband-tooling/scenario-suite/v1", "turn_cap": 50, "cases": cases}))
+        return self.invoke_suite(suite, family, borg, right_borg)
+
+    def invoke_suite(self, suite, family="c", borg="patched-borg-c", right_borg=None):
         for side, prefix in (("left", "1"), ("right", "2")):
             (self.root / f"{side}.json").write_text(json.dumps({
                 "schema": "angband-tooling/specimen/v1", "family": family,
                 "borg": {"id": right_borg if side == "right" and right_borg else borg, "revision": prefix * 40},
                 "build_receipt_sha256": prefix * 64,
             }))
-        suite = self.root / "suite.json"
-        suite.write_text(json.dumps({"schema": "angband-tooling/scenario-suite/v1", "turn_cap": 50, "cases": cases}))
         return subprocess.run([sys.executable, "-B", str(self.command), "--suite", str(suite),
                                "--left", str(self.root / "left.json"), "--right", str(self.root / "right.json"),
                                "--output-dir", str(self.root / "out")], cwd=self.root, text=True,
@@ -124,6 +133,73 @@ class ScenarioSuiteTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("same Borg implementation", result.stderr)
         self.assertFalse((self.root / "out").exists())
+
+    def test_extracts_and_replays_a_recorded_incident(self):
+        attempt = self.root / "recording"
+        native = attempt / "native"
+        native.mkdir(parents=True)
+        source_save = native / "recent.save"
+        save_bytes = b"SaveVNLA-recorded-checkpoint"
+        source_save.write_bytes(save_bytes)
+        frames = native / "frames.jsonl"
+        frames.write_text("\n".join(json.dumps({"turn": tick, "full": full, "depth": 1, "hp": hp, "level": 1})
+                                    for tick, full, hp in ((10, 1, 20), (25, 0, 19), (40, 0, 19))) + "\n")
+        (native / "result.json").write_text(json.dumps({
+            "outcome": "turn_cap", "build": {"binary_sha256": "a" * 64},
+            "states": [{"kind": "checkpoint", "turn": 10, "depth": 1, "hp": 20, "level": 1, "decisions": 5},
+                       {"kind": "turn_cap", "turn": 50}],
+        }))
+        (attempt / "manifest.json").write_text(json.dumps({
+            "schema": "angband-tooling/run/v1", "operation": "record", "tool": {"id": "headless-runner-c"},
+            "recording": {"frame_format": "angband-tooling/legacy-c-frames/v1"},
+            "seed": 1, "outcome": {"status": "turn_cap", "final_tick": 50},
+            "borg": {"id": "patched-borg-c"}, "engine": {"id": "angband"},
+            "build": {"receipt_sha256": "b" * 64, "binary_sha256": "a" * 64},
+            "artifacts": {"native_result": "native/result.json", "terminal_frames": "native/frames.jsonl"},
+            "stopping_rule": {"unit": "absolute engine ticks", "wall_limit_seconds": 60, "stall_limit_seconds": 20},
+        }))
+        root = self.root / "incidents"
+        command = [sys.executable, "-B", str(self.command), "extract-incident", "--attempt", str(attempt),
+                   "--output-dir", str(root), "--event-tick"]
+        rejected = subprocess.run([*command, "24"], capture_output=True, text=True, check=False)
+        self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
+        self.assertIn("no frame at the requested event tick", rejected.stderr)
+        self.assertFalse(root.exists())
+        extracted = subprocess.run([*command, "25"], capture_output=True, text=True, check=False)
+        self.assertEqual(extracted.returncode, 0, extracted.stdout + extracted.stderr)
+        definition = Path(extracted.stdout.strip())
+        incident = json.loads((definition.parent / "incident.json").read_text())
+        self.assertEqual(incident["checkpoint"]["sha256"], hashlib.sha256(save_bytes).hexdigest())
+        self.assertEqual(incident["source"]["recording"]["selected_event_frame"]["hp"], 19)
+        checkpoint = definition.parent / "checkpoint.save"
+        self.assertEqual(checkpoint.read_bytes(), save_bytes)
+
+        replayed = self.invoke_suite(definition)
+        self.assertEqual(replayed.returncode, 0, replayed.stdout + replayed.stderr)
+        pair = json.loads(Path(replayed.stdout.strip()).read_text())["pairs"]["incident"]
+        self.assertEqual(pair["comparison"]["status"], "compared")
+        for cell in pair["cells"].values():
+            self.assertEqual(cell["starting_conditions"]["save"]["loaded_tick"], 10)
+            self.assertEqual(cell["starting_conditions"]["random_state"]["policy"], "preserve_loaded_engine_rng")
+
+        runner = self.toolkit / "headless-runner-c/headless-runner-c"
+        runner.write_text(STUB.replace("['start_tick'] = 10", "['start_tick'] = 10 if left else 11"))
+        mismatched = self.invoke_suite(definition)
+        self.assertEqual(mismatched.returncode, 1, mismatched.stdout + mismatched.stderr)
+        pair = json.loads(Path(mismatched.stdout.strip()).read_text())["pairs"]["incident"]
+        self.assertEqual(pair["comparison"]["status"], "unavailable")
+        self.assertFalse(pair["cells"]["right"]["evidence_matches"])
+
+        checkpoint.chmod(0o600)
+        checkpoint.write_bytes(b"changed checkpoint")
+        rejected = self.invoke_suite(definition)
+        self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
+        pair = json.loads(Path(rejected.stdout.strip()).read_text())["pairs"]["incident"]
+        self.assertEqual(pair["comparison"]["status"], "unavailable")
+        for cell in pair["cells"].values():
+            self.assertEqual(cell["status"], "rejected")
+            self.assertIn("do not match", cell["reason"])
+        self.assertEqual(source_save.read_bytes(), save_bytes)
 
 
 if __name__ == "__main__":
