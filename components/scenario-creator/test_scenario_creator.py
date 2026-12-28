@@ -410,6 +410,28 @@ class ScenarioCreatorTests(unittest.TestCase):
         copy = attempt / "observers" / "vanilla" / "alpha" / "save" / "stub-alpha.sav"
         self.assertEqual(copy.read_bytes(), original)
 
+    def test_draft_manifest_explores_but_cannot_qualify(self):
+        scenario = self.make_stub_scenario({
+            "schema": "angband-tooling/scenario/v1",
+            "cases": {"alpha": {"save": "stub-alpha.sav"}},
+        })
+        explored = self.explore_stub([("base", self.base_build),
+                                      ("fix", self.fix_build)], "base", scenario=scenario)
+        self.assertEqual(explored.returncode, 0, explored.stdout + explored.stderr)
+        receipt = self.attempt_result(explored)
+        self.assertEqual(receipt["scenario"]["name"], scenario.name)
+        self.assertTrue(receipt["setup_ok"])
+        for label, count in (("base", 0), ("fix", 1)):
+            observation = receipt["observations"]["alpha"][label]
+            self.assertTrue(observation["loaded"])
+            self.assertTrue(observation["save_copy_unchanged"])
+            self.assertEqual(observation["assertion_result"]["passed_count"], count)
+
+        qualified = self.run_stub(scenario=scenario)
+        self.assertEqual(qualified.returncode, 2)
+        self.assertIn("no build pins", qualified.stderr)
+        self.assertFalse((self.work / "results").exists())
+
     def test_explore_assertion_failure_is_not_failure_exit(self):
         result = self.explore_stub([("base", self.base_build),
                                     ("peer", self.fix_build)], "peer")
@@ -628,16 +650,31 @@ exit 0
                                          env=env, text=True).strip()
         upstream = "c14fa18b0c94c29904ce834f243a5d2af1152935"
         write_executable(self.bin_dir / "cmake", CMAKE_PREPARE_STUB)
+        draft = self.make_stub_scenario({
+            "schema": "angband-tooling/scenario/v1",
+            "name": "local-fix",
+            "borg_config": "custom.txt",
+            "cases": {"alpha": {"save": "stub-alpha.sav"}},
+        })
+        (draft / "custom.txt").write_text("# custom profile\n")
+        (draft / "savegen.c").write_text("/* local fixture */\n")
         build = self.work / "prepared-local"
         result = subprocess.run(
             [sys.executable, str(self.runner), "prepare", "--repo", "patched-borg-c",
-             "--upstream-revision", upstream,
+             "--upstream-revision", upstream, "--scenario", str(draft),
              "--source", str(repo), "--build", str(build), "--jobs", "1"],
             cwd=self.unrelated, env=env, text=True, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         receipt = json.loads((build / "build.json").read_text())
         self.assertTrue(receipt["complete"])
+        self.assertEqual(receipt["scenario"], "local-fix")
+        for file in ("savegen.c", "saveplay.c"):
+            copied = (build / "build" / "fixture" / file).read_bytes()
+            self.assertEqual(copied, (draft / file).read_bytes())
+            self.assertEqual(receipt["tools_sha256"][file], hashlib.sha256(copied).hexdigest())
+        self.assertEqual(receipt["tools_sha256"]["borg.txt"],
+                         hashlib.sha256((draft / "custom.txt").read_bytes()).hexdigest())
         self.assertEqual(receipt["source_commit"], commit)
         self.assertEqual(receipt["source_repository"]["id"], "patched-borg-c")
         self.assertEqual(receipt["source_provenance"],
