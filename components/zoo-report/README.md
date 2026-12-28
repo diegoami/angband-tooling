@@ -104,8 +104,10 @@ The Rust input was runner 0.1.0 with Borg
 `d75e17a5ae743114c9b745934d36721800216f45`, Angband
 `5e6cd07565d145d8d5044d4c31536318ba38f785` and engine tree
 `3ea7a65540064ba31fca43b12aee1b0d070b8f7f`.
-The reader also accepts v1 `fresh_run` manifests from Rust runner 0.2.0
-for borg-rs and Parametrized-Borg. The real-output qualification covers 0.1.0.
+The reader also accepts v1 `fresh_run` manifests from Rust runner 0.2.0 and
+0.3.0 for borg-rs and Parametrized-Borg. Rust runner 0.3.0 `synthetic_run`
+manifests count as unsupported and are excluded from natural-run totals.
+The real-output qualification below covers 0.1.0.
 
 Prepare the vanilla C and pinned Rust specimens using the
 [C runner](../headless-runner-c/README.md#example-1--vanilla-angband) and
