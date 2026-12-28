@@ -3,9 +3,9 @@
 Generate a native C scenario save once, record its hash, and compare what
 the Borg does with disposable copies of those identical bytes on two
 pinned game builds. `explore` runs the same flow without build pins or
-expected outcomes against any prepared C builds. Ships one editable scenario (`killpower-662`) with
-its generator, observer and pinned Borg configuration; accept more
-scenarios by filesystem path.
+expected outcomes against any prepared C builds. The toolkit ships the
+editable `killpower-662` fixture and six further authored scenarios. You
+can also supply a scenario by filesystem path.
 
 ## Install
 
@@ -403,6 +403,40 @@ The qualification above ran exactly that way. Use
 writes from the runner and the fixture programs; the only writes land
 under `$work`. Run the offline test suite with
 `python3 -B components/scenario-creator/test_scenario_creator.py`.
+
+## Authored scenario imports
+
+Each pair uses [patched-borg-c](https://github.com/diegoami/patched-borg-c).
+The before build generates each save. The two observers load disposable copies
+from that single generation. The fixtures retain their pinned source profiles.
+
+| Scenario | Before | After | Evidence |
+| --- | --- | --- | --- |
+| `flowkillhall-98` | `9ca986616cca66fe0f09de2b4cdc48591f94d33d` | `2c96f8d3a4de74649857c4a36758ad62fc309f7e` | 4 cases. The single flow change resets per-monster decisions. `leak` starts flowing, `hall` stops, and `reverse` and `hallctl` are byte-identical. |
+| `killspeed-663` | `10919ea0301e948e2236fba8f6621c16ade78f2b` | `9d42c961c5aa655509feb2b2fad60fcac3651603` | 10 cases. The tracking change records net monster speed on both tracking paths. The hasted example tracks 120 instead of 110. `plain`, `live-plain`, and `hunt-plain` are byte-identical. |
+| `lightmap-644` | `41eef0bfe22b35f82ec8788cb5f3f2664e68b564` | `046d18d5450a657659b0f811c63dfa13fcd4feb2` | 7 cases. The pair includes the torch-radius correction and the bounded geometry scan. `retreat`, `worm`, and `lure` retain their monster record on the after build. `stay` and `live-bounce-lit` are byte-identical. |
+| `recallpoison-661` | `a314ec9dcf1a4b5c7caf1fe1de6ab2923d9ab7c6` | `2264471e1ac5580895961ff6ca689e4ccbfef378` | 8 cases. The carry changes Recall rest and healing in `borg-caution.c`. `lethal-no-cure` stops choosing rest. `hunted` and `survivable` still fail the historical assertions on both builds. `survivable`, `unpoisoned`, and `live-survivable` are byte-identical. |
+| `speedmodel-648` | `4f0077d42f2fe7d77c0b300af5eb016b25cffb6f` | `f05c8186fd982c311da40291161f76e539aa0337` | 5 cases. The haste carry includes timing, message, speed, and danger changes. After the carry, Borg speed matches the engine under Slow, Terror, and combined Fast and Terror. `none` and `fast` are byte-identical. |
+| `statcurse-645` | `23450e8f407471083b1d6e5f54cf123b432933ca` | `f2a0d41023c388f55776f5f078190ca60df6a5f8` | 3 cases. The trait change incorporates worn stat curses in derived stats. The Weak and Sickly cases match the engine after the change, and `plain` is byte-identical. |
+
+For each row, use the scenario name and the two full pins from the table:
+
+```sh
+runner="$toolkit/components/scenario-creator/scenario-creator"
+git clone --no-checkout https://github.com/diegoami/patched-borg-c.git "$work/patched-history"
+"$runner" prepare --repo patched-borg-c --source "$work/patched-history" \
+  --revision "$base_pin" --build "$work/$scenario-base" --jobs 6
+"$runner" prepare --repo patched-borg-c --source "$work/patched-history" \
+  --revision "$fix_pin" --build "$work/$scenario-fix" --jobs 6
+"$runner" run --scenario "$scenario" --build "base=$work/$scenario-base" \
+  --build "fix=$work/$scenario-fix" --output-dir "$work/results/$scenario" --jobs 6
+```
+
+All six `run` commands exited 0 on Linux x86-64 with GCC 14.2.0 and
+CMake 3.31.10. The results recorded 37 generated saves, 74 matching
+observations with unchanged input copies, and 13 byte-identical controls.
+For an expected `0/1` assertion, the native program loaded and observed the
+save and the pinned assertion mismatch matched the manifest.
 
 ## Authoring a scenario
 

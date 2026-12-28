@@ -1,0 +1,137 @@
+{
+  "schema": "angband-tooling/scenario/v1",
+  "name": "speedmodel-648",
+  "issue": "https://github.com/diegoami/neo-angband-tracker/issues/648",
+  "repositories": {
+    "patched-borg-c": "https://github.com/diegoami/patched-borg-c"
+  },
+  "builds": {
+    "base": {
+      "repository": "patched-borg-c",
+      "revision": "4f0077d42f2fe7d77c0b300af5eb016b25cffb6f"
+    },
+    "fix": {
+      "repository": "patched-borg-c",
+      "revision": "f05c8186fd982c311da40291161f76e539aa0337"
+    }
+  },
+  "borg_config": "borg.txt",
+  "generator": "base",
+  "provenance": {
+    "scenario_repository": "https://github.com/diegoami/angband-scenarios",
+    "scenario_revision": "42292ec145c7a7c1b1358ef42a28c7369c84382e",
+    "scenario_path": "speedmodel-648",
+    "borg_config_repository": "https://github.com/diegoami/neo-angband-tracker",
+    "borg_config_revision": "2f71a266ca1ed845b9beb305d47da3dbe9f843c5",
+    "borg_config_path": "docs/audit/c-reports/speedmodel-648/profile/borg.txt"
+  },
+  "cases": {
+    "slow": {
+      "save": "speedmodel648-slow.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME speed_ok=0 borg_speed=110 engine_speed=100$",
+            "^ENERGYINFO borg_energy=10 engine_energy=5$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME speed_ok=1 borg_speed=100 engine_speed=100$",
+            "^ENERGYINFO borg_energy=5 engine_energy=5$"
+          ]
+        }
+      }
+    },
+    "terror": {
+      "save": "speedmodel648-terror.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME speed_ok=0 borg_speed=115 engine_speed=120$",
+            "^ENERGYINFO borg_energy=15 engine_energy=20$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME speed_ok=1 borg_speed=120 engine_speed=120$",
+            "^ENERGYINFO borg_energy=20 engine_energy=20$"
+          ]
+        }
+      }
+    },
+    "fast-terror": {
+      "save": "speedmodel648-fast-terror.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME speed_ok=0 borg_speed=120 engine_speed=130$",
+            "^ENERGYINFO borg_energy=20 engine_energy=30$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME speed_ok=1 borg_speed=130 engine_speed=130$",
+            "^ENERGYINFO borg_energy=30 engine_energy=30$"
+          ]
+        }
+      }
+    },
+    "none": {
+      "save": "speedmodel648-none.sav",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME speed_ok=1 borg_speed=110 engine_speed=110$",
+            "^ENERGYINFO borg_energy=10 engine_energy=10$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME speed_ok=1 borg_speed=110 engine_speed=110$",
+            "^ENERGYINFO borg_energy=10 engine_energy=10$"
+          ]
+        }
+      }
+    },
+    "fast": {
+      "save": "speedmodel648-fast.sav",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME speed_ok=1 borg_speed=120 engine_speed=120$",
+            "^ENERGYINFO borg_energy=20 engine_energy=20$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME speed_ok=1 borg_speed=120 engine_speed=120$",
+            "^ENERGYINFO borg_energy=20 engine_energy=20$"
+          ]
+        }
+      }
+    }
+  },
+  "identical_logs": [
+    [
+      "base",
+      "fix",
+      "none"
+    ],
+    [
+      "base",
+      "fix",
+      "fast"
+    ]
+  ]
+}

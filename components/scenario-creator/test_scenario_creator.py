@@ -612,7 +612,11 @@ exit 0
         repo.mkdir(parents=True)
         env = dict(self.env, PATH=str(self.bin_dir) + os.pathsep + os.defpath)
         subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True)
-        (repo / "CMakeLists.txt").write_text("cmake_minimum_required(VERSION 3.12)\n")
+        (repo / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.12)\n"
+            "if((NOT SUPPORT_GCU_FRONTEND) AND (NOT SUPPORT_SDL_FRONTEND))\n"
+            "    set(SUPPORT_X11_FRONTEND ON)\n"
+            "endif()\n")
         (repo / "src").mkdir()
         (repo / "src" / "main.c").write_text("int main(void) { return 0; }\n")
         subprocess.run(["git", "add", "."], cwd=repo, env=env, check=True)
@@ -638,6 +642,8 @@ exit 0
         self.assertEqual(receipt["source_provenance"],
                          {"kind": "local_checkout", "path": str(repo.resolve())})
         self.assertEqual(receipt["upstream_revision"], upstream)
+        self.assertIn("if((NOT SUPPORT_TEST_FRONTEND) AND (NOT SUPPORT_GCU_FRONTEND)",
+                      (build / "source" / "CMakeLists.txt").read_text())
         peer = self.make_stub_build("peer", "patched-borg-c", "9" * 40)
         explored = self.explore_stub([("local", build), ("peer", peer)], "local",
                                      "--case", "alpha")

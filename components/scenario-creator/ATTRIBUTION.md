@@ -36,6 +36,23 @@ The source issue is
 Both repositories are historical sources; the finished workflow needs
 only the pinned game repository.
 
+## Additional authored scenarios
+
+The unmodified `savegen.c` and `saveplay.c` for `flowkillhall-98`,
+`killspeed-663`, `recallpoison-661`, `speedmodel-648`, and `statcurse-645`
+are from [angband-scenarios at `42292ec1`](https://github.com/diegoami/angband-scenarios/tree/42292ec145c7a7c1b1358ef42a28c7369c84382e).
+`lightmap-644` is from [angband-scenarios at `6246e51a`](https://github.com/diegoami/angband-scenarios/tree/6246e51aee0adf9fa2fa144d0127b560fce81f3a/lightmap-644),
+which contains all seven requested cases. Each adjacent `scenario.json`
+records the full source revision and path and the exact tracker revision and
+path for its unchanged `borg.txt`. Those repositories supplied source files.
+Preparation and comparison use only the selected patched-borg-c repository.
+
+The toolkit manifests retain the historical case identifiers and save names.
+They replace the historical build pins, remeasure the assertion counts and
+observable outcomes on the new pairs, and retain the observed identical-log
+controls. The [qualification table](README.md#authored-scenario-imports)
+describes the changes between pins and the results they support.
+
 ## Runner
 
 The `scenario-creator` runner is adapted from

@@ -1,0 +1,180 @@
+{
+  "schema": "angband-tooling/scenario/v1",
+  "name": "lightmap-644",
+  "issue": "https://github.com/diegoami/neo-angband-tracker/issues/644",
+  "repositories": {
+    "patched-borg-c": "https://github.com/diegoami/patched-borg-c"
+  },
+  "builds": {
+    "base": {
+      "repository": "patched-borg-c",
+      "revision": "41eef0bfe22b35f82ec8788cb5f3f2664e68b564"
+    },
+    "fix": {
+      "repository": "patched-borg-c",
+      "revision": "046d18d5450a657659b0f811c63dfa13fcd4feb2"
+    }
+  },
+  "borg_config": "borg.txt",
+  "generator": "base",
+  "provenance": {
+    "scenario_repository": "https://github.com/diegoami/angband-scenarios",
+    "scenario_revision": "6246e51aee0adf9fa2fa144d0127b560fce81f3a",
+    "scenario_path": "lightmap-644",
+    "borg_config_repository": "https://github.com/diegoami/neo-angband-tracker",
+    "borg_config_revision": "412446a7ff89fc3acdd13144dfe27793b4e86528",
+    "borg_config_path": "docs/audit/c-reports/lightmap-644/profile/borg.txt"
+  },
+  "cases": {
+    "retreat": {
+      "save": "lightmap644-retreat.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME kept=0$",
+            "^DANGER monster_grid=0 west_of_monster=0$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME kept=1$",
+            "^DANGER monster_grid=2 west_of_monster=2$"
+          ]
+        }
+      }
+    },
+    "worm": {
+      "save": "lightmap644-worm.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME kept=0$",
+            "^DANGER monster_grid=0 west_of_monster=0$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME kept=1$",
+            "^DANGER monster_grid=13 west_of_monster=12$"
+          ]
+        }
+      }
+    },
+    "lure": {
+      "save": "lightmap644-lure.sav",
+      "expect": {
+        "base": {
+          "passed": 0,
+          "matches": [
+            "^OUTCOME kept=0$",
+            "^STATE kills=1 ",
+            "^DECISION flowed=1 keys=\\[[^\\]]*\\] step=54$",
+            "^DANGER monster_grid=0 "
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME kept=1$",
+            "^STATE kills=2 ",
+            "^DECISION flowed=1 keys=\\[[^\\]]*\\] step=0$",
+            "^NOTES .*Reading Scroll of Word of Recall\\.",
+            "^DANGER monster_grid=35 "
+          ]
+        }
+      }
+    },
+    "stay": {
+      "save": "lightmap644-stay.sav",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME kept=1$",
+            "^DANGER monster_grid=2 west_of_monster=2$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^OUTCOME kept=1$",
+            "^DANGER monster_grid=2 west_of_monster=2$"
+          ]
+        }
+      }
+    },
+    "live-bounce": {
+      "save": "lightmap644-live-bounce.sav",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^MSG .*# Forgetting a monster 'green worm mass'",
+            "^OUTCOME died=0 left=1$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^LIVE .* records=1 ",
+            "^OUTCOME died=0 left=1$"
+          ]
+        }
+      }
+    },
+    "live-bounce-lit": {
+      "save": "lightmap644-live-bounce-lit.sav",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^LIVE .* records=1 ",
+            "^OUTCOME died=0 left=1$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^LIVE .* records=1 ",
+            "^OUTCOME died=0 left=1$"
+          ]
+        }
+      }
+    },
+    "play-bounce": {
+      "save": "lightmap644-play-bounce.sav",
+      "expect": {
+        "base": {
+          "passed": 1,
+          "matches": [
+            "^MSG .*# Forgetting a monster 'green worm mass'",
+            "^OUTCOME died=0 left=1$"
+          ]
+        },
+        "fix": {
+          "passed": 1,
+          "matches": [
+            "^LIVE .* records=1 ",
+            "^OUTCOME died=0 left=1$"
+          ]
+        }
+      }
+    }
+  },
+  "identical_logs": [
+    [
+      "base",
+      "fix",
+      "stay"
+    ],
+    [
+      "base",
+      "fix",
+      "live-bounce-lit"
+    ]
+  ]
+}
