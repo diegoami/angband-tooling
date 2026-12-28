@@ -16,7 +16,9 @@ directory unrelated to your checkout.
 
 Running needs Python 3.12+. Preparing a build on Linux also needs Git, a
 C toolchain, CMake 3.12+ and Make. The comparison itself runs offline
-from prepared builds. The default test frontend needs no display server, X11 headers, or curses
+from prepared builds. The upstream qualification walkthrough uses `jq`
+to edit example manifests. Scenario Creator itself does not require `jq`.
+The default test frontend needs no display server, X11 headers, or curses
 headers. Add `prepare --interactive` and install the curses development
 headers to enable terminal play.
 
