@@ -4,8 +4,9 @@ Generate a native C scenario save once, record its hash, and compare what
 the Borg does with disposable copies of those identical bytes on two
 pinned game builds. `explore` runs the same flow without build pins or
 expected outcomes against any prepared C builds. The toolkit ships the
-editable `killpower-662` fixture and six further authored scenarios. You
-can also supply a scenario by filesystem path.
+editable `killpower-662` fixture, six authored scenarios with pinned builds,
+and the [`ownfoe-721` pending fix scenario](fixtures/ownfoe-721/README.md).
+You can also supply a scenario by filesystem path.
 
 ## Install
 
@@ -531,6 +532,9 @@ defaults to `borg.txt`.
 ```
 
 ### Qualify a tracker fix for upstream Angband
+
+For a pending fix with a local candidate, see the
+[`ownfoe-721` qualification](fixtures/ownfoe-721/README.md).
 
 Start from the upstream commit the fix targets. Apply the tracker patch
 and commit it locally in an Angband checkout outside the toolkit. Use

@@ -1,0 +1,2 @@
+# Use upstream defaults and keep the death override disabled.
+borg_cheat_death = FALSE
