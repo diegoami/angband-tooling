@@ -117,7 +117,9 @@ against the engine's first observed tick; any mismatch records
 `outcome.status: "save_changed"` and exits 1. Loaded saves keep
 their world state but the randomizer is reseeded from `--seed` at the first
 command boundary, before any turn or Borg decision; `random_state` records
-`{"policy": "reseeded_from_seed", "applied_after_load": true}`. Startup
+`{"policy": "reseeded_from_seed", "applied_after_load": true}`. Add `--keep-save-rng` to preserve the
+loaded engine RNG instead. It requires a specimen prepared with the
+updated observer. Ordinary named-save runs can still use 0.5.0 specimens. Startup
 message prompts are suppressed before that boundary so the test frontend
 does not wait for input. The observer captures engine load `INITSTATUS`
 notes in `native/trace.txt` for saved runs so a load rejection keeps its

@@ -31,6 +31,7 @@ BUILD_SCHEMA = "angband-tooling/scenario-build/v1"
 MANIFEST_SCHEMA = "angband-tooling/scenario/v1"
 RESULT_SCHEMA = "angband-tooling/scenario-result/v1"
 EXPLORE_SCHEMA = "angband-tooling/scenario-exploration/v1"
+SESSION_SCHEMA = "angband-tooling/scenario-session/v1"
 CHECKOUT_ENTRY = "components/scenario-creator/scenario-creator"
 LOCK = "/tmp/angband-validation.lock"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -283,11 +284,12 @@ def current_fixture_hashes(build):
     fixture = Path(build) / "build" / "fixture"
     binaries = Path(build) / "build" / "game"
     try:
-        sources = {name: sha256(fixture / name) for name in FIXTURE_SOURCES}
-        binary_hashes = {
-            f"scenario-{phase}": sha256(binaries / f"scenario-{phase}")
-            for phase in ("savegen", "saveplay")
-        }
+        with locked():
+            sources = {name: sha256(fixture / name) for name in FIXTURE_SOURCES}
+            binary_hashes = {
+                f"scenario-{phase}": sha256(binaries / f"scenario-{phase}")
+                for phase in ("savegen", "saveplay")
+            }
     except OSError:
         return None, None
     return sources, binary_hashes
@@ -443,6 +445,7 @@ def prepare(args):
             },
             "compiler": subprocess.check_output(["cc", "--version"], text=True).splitlines()[0],
             "platform": subprocess.check_output(["uname", "-sm"], text=True).strip(),
+            "frontends": ["test", "gcu"] if args.interactive else ["test"],
             "complete": False,
         }
         if args.upstream_revision:
@@ -456,6 +459,8 @@ def prepare(args):
             ["cmake", "--build", str(build / "build"), "--target", *BUILD_TARGETS,
              "--parallel", str(args.jobs)],
         ]
+        if args.interactive:
+            commands[0].append("-DSUPPORT_GCU_FRONTEND=ON")
         build_env = dict(os.environ, LC_ALL="C.UTF-8", LANG="C.UTF-8",
                          GIT_CEILING_DIRECTORIES=str(build))
         for label, command in zip(("configure", "build"), commands):
@@ -470,9 +475,10 @@ def prepare(args):
             name: sha256(build / "build" / "game" / name)
             for name in ("scenario-savegen", "scenario-saveplay")
         }
+        data_directories = ("gamedata", "customize", "help", "screens") if args.interactive else ("gamedata", "customize")
         receipt["data_sha256"] = {
             str(path.relative_to(exported)): sha256(path)
-            for directory in ("gamedata", "customize")
+            for directory in data_directories
             for path in sorted((exported / "lib" / directory).rglob("*")) if path.is_file()
         }
         # The fixture programs compile from the exported source tree (with
@@ -1137,6 +1143,108 @@ def observe(args):
     return 0
 
 
+def generated_start(directory, case):
+    receipt = read_object(directory / "result.json")
+    if receipt.get("schema") not in (RESULT_SCHEMA, EXPLORE_SCHEMA):
+        raise ValueError(f"{directory} is not a scenario comparison or exploration attempt")
+    entry = receipt["saves"].get(case)
+    if not entry or entry.get("generated") is not True:
+        raise ValueError(f"Case {case!r} has no generated save in {directory}")
+    filename = entry["filename"]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", filename):
+        raise ValueError(f"Invalid generated save filename: {filename!r}")
+    saved_files = {
+        directory / "generated" / "save" / filename: entry["sha256"],
+        directory / "generated" / "borg.txt": receipt["configuration"]["borg_config_sha256"],
+    }
+    inputs = {}
+    for path, digest in saved_files.items():
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise ValueError(f"Generated input does not match the scenario receipt: {path}")
+        inputs[path] = raw
+    save, configuration = inputs
+    if not inputs[save].startswith(SAVEFILE_MAGIC):
+        raise ValueError(f"Not an Angband savefile: {save}")
+    return save, configuration, inputs
+
+
+def start_session(args):
+    source = args.attempt.resolve()
+    save, configuration, inputs = generated_start(source, args.case)
+    output = args.output_dir.resolve()
+    outside_toolkit(output)
+    if output.is_relative_to(source):
+        raise ValueError("Choose a session output directory outside the source attempt")
+
+    play = args.command == "play"
+    build = args.build.resolve() if play else None
+    recorder = COMPONENT.parent / "headless-runner-c" / "headless-runner-c"
+    if play:
+        build_receipt, build_digest = check_build(build, "play")
+        if "gcu" not in build_receipt.get("frontends", []):
+            raise ValueError("Play requires a scenario build prepared with --interactive")
+        if output.is_relative_to(build):
+            raise ValueError("Choose a session output directory outside the build")
+    elif not recorder.is_file():
+        raise ValueError("Recording requires the bundled headless-runner-c component")
+
+    output.mkdir(parents=True, exist_ok=True)
+    attempt = Path(tempfile.mkdtemp(prefix="attempt-", dir=output))
+    save_dir = attempt / "save"
+    save_dir.mkdir()
+    staged = save_dir / "Scenario"
+    staged.write_bytes(inputs[save])
+    profile = attempt / "user"
+    profile.mkdir()
+    (profile / "borg.txt").write_bytes(inputs[configuration])
+    result = {
+        "schema": SESSION_SCHEMA, "operation": f"scenario_{args.command}",
+        "source_attempt": str(source), "case": args.case,
+        "input_save": str(save), "input_sha256": hashlib.sha256(inputs[save]).hexdigest(),
+        "input_configuration_sha256": hashlib.sha256(inputs[configuration]).hexdigest(),
+    }
+    code = 1
+    try:
+        if play:
+            result.update(build=str(build), build_receipt_sha256=build_digest, frontend="gcu")
+            native_dirs = {name: attempt / name for name in ("user", "save", "archive", "scores", "panic")}
+            for path in native_dirs.values():
+                path.mkdir(exist_ok=True)
+            data = build / "source/lib"
+            native_dirs.update(gamedata=data / "gamedata", pref=data / "customize",
+                               screens=data / "screens", help=data / "help")
+            for path in native_dirs.values():
+                if "=" in str(path) or len(os.fsencode(path)) >= 511:
+                    raise ValueError(f"Choose a shorter native path without '=': {path}")
+            command = [str(build / "build/game/angband"), "-mgcu"]
+            command.extend(f"-d{name}={path}" for name, path in native_dirs.items())
+            # Angband resolves -u against the save directory at option parse time.
+            command.append("-uScenario")
+            env = dict(os.environ, HOME=str(attempt), TMPDIR=str(attempt))
+            print(f"Playing a copy of {save.name} in {attempt}", flush=True, file=sys.stderr)
+            code = subprocess.run(command, cwd=attempt, env=env, check=False).returncode
+        else:
+            result.update(specimen=str(args.specimen.resolve()), recording_output="recordings",
+                          configuration_policy="headless-runner-c measurement defaults")
+            command = [sys.executable, "-B", str(recorder), "--record", "--borg", PATCHED_BORG,
+                       "--specimen", str(args.specimen.resolve()), "--save", str(staged), "--keep-save-rng",
+                       "--seed", str(args.seed), "--turn-cap", str(args.turn_cap),
+                       "--timeout", str(args.timeout), "--stall-timeout", str(args.stall_timeout),
+                       "--output-dir", str(attempt / "recordings")]
+            with locked(), (attempt / "runner.log").open("w", encoding="utf-8") as log:
+                code = subprocess.run(command, cwd=attempt, stdin=subprocess.DEVNULL,
+                                      stdout=log, stderr=subprocess.STDOUT, check=False).returncode
+    except (OSError, ValueError) as exc:
+        result["error"] = str(exc)
+    changed = [str(path) for path, raw in inputs.items()
+               if not path.is_file() or path.read_bytes() != raw]
+    result.update(exit_code=code, source_unchanged=not changed, changed_inputs=changed)
+    write_json(attempt / "session.json", result)
+    log_line(f"Result {attempt / 'session.json'}")
+    return 1 if changed or code < 0 else code
+
+
 def positive_int(value):
     number = int(value)
     if number < 1:
@@ -1158,6 +1266,7 @@ def main():
     prep.add_argument("--source", type=Path,
                       help="local Git checkout of the repository, for offline builds")
     prep.add_argument("--build", required=True, type=Path, help="new external build directory")
+    prep.add_argument("--interactive", action="store_true", help="also build the curses frontend")
     prep.add_argument("--jobs", type=positive_int, default=2)
 
     run = sub.add_parser("run", help="generate each case once and compare the pinned builds")
@@ -1201,6 +1310,19 @@ def main():
                      help="wall limit for the observation in seconds")
     obs.add_argument("--jobs", type=positive_int, default=2)
 
+    play = sub.add_parser("play", help="play a new copy of a generated save in the terminal")
+    play.add_argument("--build", required=True, type=Path, help="interactive scenario build")
+    record = sub.add_parser("record", help="record the C Borg playing a generated save")
+    record.add_argument("--specimen", required=True, type=Path, help="C runner recorder specimen")
+    record.add_argument("--seed", required=True, type=int)
+    record.add_argument("--turn-cap", required=True, type=positive_int, help="absolute engine tick cap")
+    record.add_argument("--timeout", type=positive_int, default=120)
+    record.add_argument("--stall-timeout", type=positive_int, default=30)
+    for session in (play, record):
+        session.add_argument("--attempt", required=True, type=Path, help="scenario run or explore attempt directory")
+        session.add_argument("--case", required=True, help="case with a generated save")
+        session.add_argument("--output-dir", required=True, type=Path, help="external root for session attempts")
+
     args = parser.parse_args()
     try:
         if args.command == "prepare":
@@ -1209,6 +1331,8 @@ def main():
             return compare(args)
         if args.command == "explore":
             return explore(args)
+        if args.command in ("play", "record"):
+            return start_session(args)
         return observe(args)
     except (OSError, ValueError, KeyError, TypeError, re.error,
             subprocess.CalledProcessError) as exc:
