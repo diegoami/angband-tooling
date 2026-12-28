@@ -1,8 +1,10 @@
 # headless-runner-rust
 
 Run a fresh, seeded Human Warrior game with **borg-rs** or
-**Parametrized-Borg**. Each pinned specimen uses its project's native Angband
-engine, `borgh` headless frontend, and existing harness scripts.
+**Parametrized-Borg**. Each specimen uses its project's native Angband
+engine, `borgh` headless frontend, and existing harness scripts. Synthetic
+starts can load a native save, start at a fixed depth, place named monsters,
+or apply a character build record.
 
 ## borg-rs specimen (M1)
 
@@ -147,6 +149,80 @@ The seed-42 qualification run went from tick 1 to 1,000 with 101 player
 turns, 110 Borg decisions, 291 keys, and engine and harness exit 0. The
 borg-rs run reproduced its own M1 counts with the existing specimen.
 
+## Synthetic starts: saves, depth, monsters and character records
+
+These options set an artificial starting point and are passed through the
+selected project's own `harness/run.sh`:
+
+| Option | borg-rs `d75e17a5` | Parametrized-Borg `c75c62e6` |
+| --- | --- | --- |
+| `--save FILE` | yes, nonempty file | yes, nonempty file |
+| `--start-depth N` | rejected before output | yes, `1..999`, incompatible with `--save` |
+| `--start-monsters SPEC` | rejected before output | yes, requires depth or save |
+| `--start-build FILE` | rejected before output | yes, requires `--start-depth` |
+
+`--save` copies the save to `input.save` under the attempt, sets the
+harness `SAVE_ROOT`, and passes `save=input.save` so the harness copies it
+again to `native/save/input.save` and loads that disposable copy. The
+original stays unchanged and its SHA-256 is recorded. `--start-monsters`
+takes `NAME:COUNT[:DIST]` entries joined by `+` (use `_` for spaces), with
+`COUNT` 1..100 and `DIST` 1..40. `--start-build` accepts a regular record
+file up to 16 KiB, copies it into the attempt, and passes it as the
+harness's `-start-build` extra option.
+
+Any synthetic start sets `operation: "synthetic_run"`, `synthetic: true`, and
+a `starting_conditions` object in the manifest with each requested condition
+and input hash (`save` and `start_build` include the input path, SHA-256,
+attempt copy and harness copy). After a successful harness receipt, the
+summary's observed starting fields (`loaded`, `loaded_turn`,
+`synthetic_contract`, `start_depth`, `initial_depth`, `start_build`,
+`start_build_sha256`, `dungeon_mode`, `start_monsters`, requested/placed
+counts) are recorded under `starting_conditions.observed`.
+`configuration.birth` identifies the requested starting method for a synthetic
+run. Fresh runs retain the fixed Human Warrior birth description and
+`operation: "fresh_run"`. Natural-run statistics exclude synthetic starts.
+
+The small example definition in
+[`examples/depth5-monsters.json`](examples/depth5-monsters.json) maps to:
+
+```sh
+"$runner" --borg borg-reborn-rs --specimen "$work/reborn.json" \
+  --start-depth 5 --start-monsters floating_eye:2 \
+  --seed 42 --turn-cap 100 --output-dir "$work/depth5-runs"
+```
+
+A borg-rs run with any start option other than `--save` exits 2 with a clear
+unsupported-option message before creating output. Invalid depth, monster
+spec, record file, missing depth/save prerequisites, or a missing save also
+exit 2 before output creation.
+
+Qualified on Linux x86-64 with the pinned specimens above:
+
+- Save run on both Borgs with the same C-generated native save
+  (`c-fresh-start.sav`, SHA-256
+  `210623ec87a4fd936223a15398ca42bf423a3e9a26623a5b6fb4867363f28253`,
+  start tick 1), `--seed 42 --turn-cap 50`: borg-rs reached tick 50 with 5
+  Borg decisions and 5 keys; Reborn reached tick 50 with 5 decisions and 10
+  keys. Two runs on each Borg produced byte-identical `keys.log` (borg-rs
+  `7b6b4ec3154d7ecf036d598d2692261f73e9e9b8fc572e557bab326ac63668ee`,
+  Reborn `5305a9630f2eeead287fa912d54de88225d377ccb1019c8d66852372746da0d9`).
+- A scenario-generated C save (`killpower662-one.sav`, Human Warrior) was
+  tried on Reborn: compatible, reaching tick 50 with 6 decisions. On borg-rs
+  it loaded but the Borg stopped at tick 1 (`native_stop_reason:
+  borg_stopped`, outcome `harness_failure`); the Mage scenario save was
+  rejected at load because the requested default race/class differs.
+- Reborn `--start-depth 5 --start-monsters floating_eye:2`, seed 42, cap
+  100: placed 2 of 2 monsters, reached tick 100 with 10 decisions and 26
+  keys; two runs produced identical `keys.log` (SHA-256
+  `b4135d356192722d3a498ba3d81a54914d3794886d7b66acb112d6232200f9bd`).
+- Reborn `--start-depth 5 --start-build warrior-level5.build` (SHA-256
+  `d2e5957bede9901b5e9294ce627d0feeec4ae558cf36622fe1f2cbf44c8a0ac4`),
+  seed 42, cap 100: `start_build=record` and matching hash recorded; two
+  runs produced identical `keys.log` (SHA-256
+  `0790d6fdc0e69029f3433189271a6e7ecd6da376c32dd70759e0609cd1a83281`).
+- borg-rs rejected `--start-depth`, `--start-monsters` and `--start-build`
+  with exit 2 and no output directory.
+
 ## Check both selector mismatches
 
 Use the two prepared specimens with the opposite selectors.
@@ -167,6 +243,8 @@ Run from `"$work/unrelated"` with `runner` pointing at the clone's executable.
 Trace the process tree with `strace -f -e trace=%file,%network` and put the
 trace under `"$work"`.
 
-Qualification covers fresh seeded games on Linux with the documented builds
-and cores. Named-save resume, terminal recording, verified replay and human
+Qualification covers fresh seeded games and the synthetic save/depth/monster
+starts on Linux with the documented builds and cores; the borg-rs target
+accepts `--save` but rejects the newer synthetic start options, and earlier
+fresh runs remain unchanged. Terminal recording, verified replay and human
 takeover have separate qualification criteria.

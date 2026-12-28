@@ -16,6 +16,18 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Check that every component test suite runs in CI
+        run: |
+          shopt -s nullglob
+          commands=$(sed -nE 's/^[[:space:]]*(-[[:space:]]+)?run:[[:space:]]+(.*)$/\2/p' .github/workflows/*.{yml,yaml})
+          missing=0
+          for suite in components/*/test_*.py; do
+            if ! grep -Fxq "python3 -B $suite" <<< "$commands"; then
+              echo "::error file=$suite::Add a Python test step for $suite to a workflow."
+              missing=1
+            fi
+          done
+          exit "$missing"
       - name: Verify Zoo report counts
         run: python3 -B components/zoo-report/test_zoo_report.py
       - name: Verify Zoo suite receipts and failure handling
@@ -26,5 +38,9 @@ jobs:
         run: python3 -B components/legacy-c-frame-viewer/test_view_recorded_frames.py
       - name: Test the scenario creator
         run: python3 -B components/scenario-creator/test_scenario_creator.py
+      - name: Test Save Manager
+        run: python3 -B components/save-manager/test_save_manager.py
       - name: Test the C headless runner
         run: python3 -B components/headless-runner-c/test_headless_runner_c.py
+      - name: Test the Rust headless runner
+        run: python3 -B components/headless-runner-rust/test_headless_runner_rust.py
