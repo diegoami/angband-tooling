@@ -266,7 +266,7 @@ def run(args):
                BORG_MEASURE_DIR=str(out), LC_ALL='C.UTF-8', LANG='C.UTF-8')
     if args.record:
         env['BORG_RECORD_FRAMES'] = str(out / FRAME_FILE)
-    for key in ('BORG_MEASURE_NO_SAVES', 'BORG_MEASURE_LOAD'):
+    for key in ('BORG_MEASURE_NO_SAVES', 'BORG_MEASURE_LOAD', 'BORG_MEASURE_KEEP_SAVE_RNG'):
         env.pop(key, None)
     for key in ('BORG_MEASURE_PLAY_TURNS', 'BORG_MEASURE_FINAL_SAVE'):
         env.pop(key, None)
@@ -275,6 +275,9 @@ def run(args):
                    BORG_MEASURE_FINAL_SAVE=str(out / 'final.save'))
     if args.load:
         env['BORG_MEASURE_LOAD'] = str(args.load.resolve())
+    keep_save_rng = getattr(args, 'keep_save_rng', False)
+    if keep_save_rng:
+        env['BORG_MEASURE_KEEP_SAVE_RNG'] = '1'
     if args.no_saves:
         env['BORG_MEASURE_NO_SAVES'] = '1'
     result = {'runner_sha256': LOADED_RUNNER_SHA256, 'harness_commit': ORIGINAL_HARNESS_REVISION,
@@ -287,12 +290,12 @@ def run(args):
               'calendar_context': {'status': 'recorded', 'clock_policy': 'Native system clock unchanged',
                                    'start': calendar_snapshot()},
               'command': command, 'cwd': str(build / 'source'),
-              'environment': {k: env[k] for k in ('BORG_MEASURE_SEED', 'BORG_MEASURE_CAP', 'BORG_MEASURE_DIR', 'LC_ALL', 'LANG', 'BORG_MEASURE_NO_SAVES', 'BORG_MEASURE_LOAD') if k in env},
+              'environment': {k: env[k] for k in ('BORG_MEASURE_SEED', 'BORG_MEASURE_CAP', 'BORG_MEASURE_DIR', 'LC_ALL', 'LANG', 'BORG_MEASURE_NO_SAVES', 'BORG_MEASURE_LOAD', 'BORG_MEASURE_KEEP_SAVE_RNG') if k in env},
               'build': manifest, 'frontend': 'test', 'run_kind':'headless-observer', 'character': 'unknown',
               'configuration_sha256': sha(out / 'user/borg.txt'), 'outcome': 'harness_failure'}
     if args.load:
-        result['random_state'] = {'policy': 'reseeded_from_seed',
-                                  'applied_after_load': True, 'seed': args.seed}
+        result['random_state'] = {'policy': 'preserve_loaded_engine_rng' if keep_save_rng else 'reseeded_from_seed',
+                                  'applied_after_load': not keep_save_rng, 'seed': args.seed}
     if args.record:
         result['terminal_frame_format'] = FRAME_FORMAT
     if play_turns:
@@ -373,11 +376,14 @@ def main():
     r.add_argument('--stall-timeout', type=int, default=30)
     r.add_argument('--random-birth', action='store_true', help='native random race and class for a NEW character; fixed cohort defaults unchanged')
     r.add_argument('--load', type=Path, help='native savefile to start from; loaded saves are reseeded from --seed at the first command boundary')
+    r.add_argument('--keep-save-rng', action='store_true', help='preserve the loaded engine RNG')
     r.add_argument('--record', action='store_true', help='write a legacy terminal frame stream')
     r.add_argument('--no-saves', action='store_true', help='observer non-interference control')
     args = p.parse_args()
     if args.action == 'run' and (not 0 <= args.seed <= 0xffffffff or args.cap < 2 or args.timeout < 1):
         p.error('seed must be uint32, cap >=2 and timeout positive')
+    if args.action == 'run' and args.keep_save_rng and args.load is None:
+        p.error('--keep-save-rng requires --load')
     if args.action == 'prepare':
         if args.record and not args.observe:
             p.error('--record requires --observe')

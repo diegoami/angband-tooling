@@ -31,7 +31,10 @@ HARNESS = NATIVE / "measure-native.py"
 OBSERVER_FILES = ("native-observer.c", "native-observer.h")
 RECORDER_FILES = ("terminal-recorder.c", "terminal-recorder.h")
 FRAME_FORMAT = "angband-tooling/legacy-c-frames/v1"
+SAVE_HARNESS_050 = "b9dfffb738c80aab057f91577f270488758f6fe17c8154a10a4af6a8fbd37679"
+SAVE_OBSERVER_050 = "917fd7c3b21b39e787bdd200f3f4bac3ba63aafbde1489b61e80daab3d47a38e"
 PREVIOUS_HARNESS_HASHES = (
+    SAVE_HARNESS_050,
     "5987fd58d5a8fb5d65735ad28836bfbcb48667cbc67332970f5e1a3810eb6e7e",
     "18836c9031c53102505f410a7b5cbdd729c92a214d9d868c0e08e70066b3310b",
     "e2dc894b852410fb457f941a849b0894353b15935104b0a439749bcaef82ccad",
@@ -39,6 +42,7 @@ PREVIOUS_HARNESS_HASHES = (
 )
 PREVIOUS_OBSERVER_HASHES = {
     "native-observer.c": (
+        SAVE_OBSERVER_050,
         "a601054b156076d43cb47d62a27a6040ab02e23b5d78875d93e163496665e900",
     ),
     "native-observer.h": (
@@ -396,6 +400,12 @@ def run(args):
             for name in OBSERVER_FILES
         )
     )
+    previous_save_observer = (
+        receipt["tools_sha256"].get(HARNESS.name) == SAVE_HARNESS_050
+        and receipt["tools_sha256"].get("native-observer.c") == SAVE_OBSERVER_050
+        and receipt["tools_sha256"].get("native-observer.h")
+        == sha256((NATIVE / "native-observer.h").read_bytes())
+    )
     if args.record:
         require_recorder_pin(args.borg, revision)
         if receipt.get("terminal_frame_format") != FRAME_FORMAT or any(
@@ -411,7 +421,9 @@ def run(args):
     save_digest = None
     starting_tick = None
     if save:
-        if not current_observer:
+        if args.keep_save_rng and not current_observer:
+            raise ValueError("Re-prepare the specimen to use --keep-save-rng")
+        if not (current_observer or previous_save_observer):
             raise ValueError(
                 "Specimen build predates the 0.5.0 save-run observer and cannot "
                 "load a starting save. Re-prepare it with headless-runner-c prepare"
@@ -462,6 +474,8 @@ def run(args):
     ]
     if save_copy:
         command.extend(("--load", str(save_copy)))
+    if args.keep_save_rng:
+        command.append("--keep-save-rng")
     artifacts = {
         "harness_log": "harness.log",
         "native_result": "native/result.json",
@@ -511,8 +525,8 @@ def run(args):
             "starting_tick": starting_tick,
         }
         manifest["random_state"] = {
-            "policy": "reseeded_from_seed",
-            "applied_after_load": True,
+            "policy": "preserve_loaded_engine_rng" if args.keep_save_rng else "reseeded_from_seed",
+            "applied_after_load": not args.keep_save_rng,
         }
     if args.record:
         command.append("--record")
@@ -624,11 +638,14 @@ def main():
         parser.add_argument("--output-dir", required=True, type=Path, help="external root for unique attempts")
         parser.add_argument("--seed", required=True, type=int, help="unsigned 32-bit game seed")
         parser.add_argument("--save", type=Path, help="native Angband savefile to start from")
+        parser.add_argument("--keep-save-rng", action="store_true", help="preserve the loaded engine RNG")
         parser.add_argument("--turn-cap", required=True, type=int, help="absolute engine tick limit")
         parser.add_argument("--timeout", default=120, type=int, help="wall limit in seconds")
         parser.add_argument("--stall-timeout", default=30, type=int, help="observed progress timeout in seconds")
         handler = run
         args = parser.parse_args()
+        if args.keep_save_rng and args.save is None:
+            parser.error("--keep-save-rng requires --save")
         if not 0 <= args.seed <= 0xFFFFFFFF:
             parser.error("--seed must be an unsigned 32-bit integer")
         if not 2 <= args.turn_cap <= 0x7FFFFFFF:

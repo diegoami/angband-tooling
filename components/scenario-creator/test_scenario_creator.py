@@ -1,5 +1,6 @@
 """Exercise the scenario creator's public commands without a game build."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -656,6 +657,41 @@ exit 0
         self.assertEqual(local["engine"]["upstream_revision"], upstream)
         self.assertTrue(explore_receipt["observations"]["alpha"]["local"]["setup_ok"])
         self.assertTrue(explore_receipt["saves"]["alpha"]["generated"])
+
+    def test_play_starts_from_verified_disposable_copy_each_time(self):
+        comparison = self.run_stub("--case", "alpha")
+        self.assertEqual(comparison.returncode, 0, comparison.stdout + comparison.stderr)
+        attempt = Path(comparison.stdout.splitlines()[-1].removeprefix("Result ")).parent
+        save = attempt / "generated/save/stub-alpha.sav"
+        original = save.read_bytes()
+        game = self.fix_build / "build/game/angband"
+        write_executable(game, "#!/bin/sh\n"
+                         "for arg do case $arg in -dsave=*) save_dir=${arg#-dsave=};; esac; done\n"
+                         "[ \"$arg\" = '-uScenario' ] || exit 3\n"
+                         "read -r input < \"$save_dir/Scenario\"\n"
+                         "[ \"$input\" = 'SaveVNLA-stub-alpha' ] || exit 4\n"
+                         "printf 'played' > \"$save_dir/Scenario\"\n")
+        build_path = self.fix_build / "build.json"
+        build = json.loads(build_path.read_text())
+        build["frontends"] = ["test", "gcu"]
+        build["binaries_sha256"]["angband"] = hashlib.sha256(game.read_bytes()).hexdigest()
+        build_path.write_text(json.dumps(build))
+        output = self.work / "play"
+        command = ("play", "--attempt", str(attempt), "--case", "alpha",
+                   "--build", str(self.fix_build), "--output-dir", str(output))
+        for _ in range(2):
+            played = self.command(*command)
+            self.assertEqual(played.returncode, 0, played.stdout + played.stderr)
+            receipt = self.attempt_result(played)
+            self.assertTrue(receipt["source_unchanged"])
+            self.assertEqual(receipt["input_sha256"], hashlib.sha256(original).hexdigest())
+            self.assertEqual(save.read_bytes(), original)
+        self.assertEqual(len(list(output.glob("attempt-*/session.json"))), 2)
+        (attempt / "generated/borg.txt").write_bytes(b"changed profile")
+        rejected = self.command(*command)
+        self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
+        self.assertIn("does not match the scenario receipt", rejected.stderr)
+        self.assertEqual(len(list(output.glob("attempt-*/session.json"))), 2)
 
     def test_observe_rejects_non_savefile(self):
         bogus = self.work / "not-a-save.sav"

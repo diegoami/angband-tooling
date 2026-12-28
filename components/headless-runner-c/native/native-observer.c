@@ -135,8 +135,8 @@ void measure_boundary(void)
     char path[1024];
     if (!started) {
         started = true;
-        /* A loaded save may carry the old randomizer; the seed governs play. */
-        if (getenv("BORG_MEASURE_LOAD")) {
+        /* Named runs reseed by default. Scenario recordings can retain the save's RNG. */
+        if (getenv("BORG_MEASURE_LOAD") && !getenv("BORG_MEASURE_KEEP_SAVE_RNG")) {
             Rand_state_init(measure_seed);
             Rand_quick = false;
         }

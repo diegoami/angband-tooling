@@ -377,6 +377,21 @@ class HeadlessRunnerCTests(unittest.TestCase):
         self.assertNotEqual(runs[0][1], runs[1][1])
         self.assertEqual(save.read_bytes(), raw)
 
+    def test_save_rng_policy_is_opt_in(self):
+        save = self.work / "keep-rng.sav"
+        save.write_bytes(make_save(5))
+        result = self.command(
+            "fresh", "--borg", "original-c-borg", "--save", str(save), "--keep-save-rng",
+            "--turn-cap", "8", "--output-dir", str(self.work / "keep-rng"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        attempt, manifest = self.attempt(result)
+        self.assertEqual(manifest["random_state"], {
+            "policy": "preserve_loaded_engine_rng", "applied_after_load": False,
+        })
+        native = json.loads((attempt / "native" / "result.json").read_text())
+        self.assertEqual(native["environment"]["BORG_MEASURE_KEEP_SAVE_RNG"], "1")
+        self.assertEqual(native["random_state"]["policy"], "preserve_loaded_engine_rng")
+
     def test_fresh_run_is_unchanged(self):
         result = self.command(
             "fresh", "--borg", "original-c-borg", "--turn-cap", "50",
