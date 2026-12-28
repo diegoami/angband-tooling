@@ -9,13 +9,14 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 
 TOOL = "headless-runner-rust"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 BORG = {
     "id": "borg-rs",
     "revision": "d75e17a5ae743114c9b745934d36721800216f45",
@@ -60,6 +61,7 @@ class Target:
     cmake_targets: tuple[str, ...]
     lockfile: str
     core: str
+    start_options: tuple[str, ...]
     profile: str = ""
     require_rtl: bool = False
 
@@ -76,7 +78,7 @@ TARGETS = {
         cmake_flags=("-DSUPPORT_BORG=ON", "-DBORG_IMPL=rust", "-DSUPPORT_BORG_HARNESS=ON",
                      "-DSUPPORT_X11_FRONTEND=ON"),
         cmake_targets=("OurExecutable",), lockfile="engine/measurement-rust/Cargo.lock",
-        core="borg-rs",
+        core="borg-rs", start_options=("save",),
     ),
     "borg-reborn-rs": Target(
         borg={"id": "borg-reborn-rs", "revision": REBORN_REVISION},
@@ -93,11 +95,16 @@ TARGETS = {
         runtime_inputs=(*REBORN_INPUTS, "Cargo.lock"), data_dir="engine/game/lib",
         cmake_flags=("-DSUPPORT_X11=OFF", "-DSUPPORT_GCU=OFF", "-DBORG_FEATURES="),
         cmake_targets=("angband", "game_lib"), lockfile="source/Cargo.lock",
-        core="reborn", profile=REBORN_PROFILE, require_rtl=True,
+        core="reborn", start_options=("save", "start_depth", "start_monsters",
+                                      "start_build"),
+        profile=REBORN_PROFILE, require_rtl=True,
     ),
 }
 DATA_DIRS = ("gamedata", "customize", "help", "screens")
 CHECKOUT_ENTRY = f"components/{TOOL}/{TOOL}"
+START_MONSTERS = re.compile(
+    r"^[A-Za-z_'-]+:[0-9]{1,3}(:[0-9]{1,2})?(?:\+[A-Za-z_'-]+:[0-9]{1,3}(:[0-9]{1,2})?)*$"
+)
 
 
 def read_object(path, raw=None):
@@ -346,9 +353,57 @@ def reborn_parameters_sha256(native, core, profile, profile_sha):
     return sha256(native / "params.json")
 
 
+def validate_start_options(args, target):
+    requested = {
+        name: getattr(args, name) for name in
+        ("save", "start_depth", "start_monsters", "start_build")
+        if getattr(args, name) is not None
+    }
+    unsupported = [name for name in requested if name not in target.start_options]
+    if unsupported:
+        names = ", ".join("--" + name.replace("_", "-") for name in unsupported)
+        supported = ", ".join("--" + name.replace("_", "-")
+                              for name in target.start_options) or "none"
+        raise ValueError(
+            f"{args.borg} does not support {names} for synthetic starts; "
+            f"supported start options: {supported}"
+        )
+    if args.start_depth is not None and not 1 <= args.start_depth <= 999:
+        raise ValueError("--start-depth must be 1..999")
+    if args.start_depth is not None and args.save is not None:
+        raise ValueError("--start-depth cannot be combined with --save")
+    if args.start_build is not None and args.start_depth is None:
+        raise ValueError("--start-build requires --start-depth")
+    if args.start_monsters is not None:
+        if args.start_depth is None and args.save is None:
+            raise ValueError("--start-monsters requires --start-depth or --save")
+        if not START_MONSTERS.fullmatch(args.start_monsters):
+            raise ValueError(
+                "--start-monsters must be NAME:COUNT[:DIST] entries joined by +")
+        for entry in args.start_monsters.split("+"):
+            fields = entry.split(":")
+            count = int(fields[1])
+            distance = int(fields[2]) if len(fields) == 3 else None
+            if not 1 <= count <= 100 or (
+                    distance is not None and not 1 <= distance <= 40):
+                raise ValueError("--start-monsters needs COUNT 1..100 and DIST 1..40")
+    if args.start_build is not None:
+        if args.start_build.is_symlink() or not args.start_build.is_file():
+            raise ValueError("--start-build requires a regular record file")
+        record = args.start_build.resolve()
+        if record.stat().st_size > 16384:
+            raise ValueError("--start-build record too large (max 16384 bytes)")
+    if args.save is not None:
+        if not args.save.is_file():
+            raise ValueError(f"No such savefile: {args.save.resolve()}")
+        if args.save.stat().st_size == 0:
+            raise ValueError(f"Savefile is empty: {args.save.resolve()}")
+
+
 def run(args):
     target = TARGETS[args.borg]
     adapter = target.adapter
+    validate_start_options(args, target)
     specimen = args.specimen.resolve()
     build, receipt, digest = verify_specimen(args, specimen)
     output = args.output_dir.resolve()
@@ -357,7 +412,13 @@ def run(args):
     if output.is_relative_to(build) or output.is_relative_to(source):
         raise ValueError("Choose an output directory outside the specimen build and Borg source")
     data = build / target.data_dir
-    for path in (output / "attempt-12345678/native/archive", data / "gamedata", data / "customize"):
+    example_attempt = output / "attempt-12345678"
+    native_paths = [example_attempt / "native/archive", data / "gamedata", data / "customize"]
+    if args.save is not None:
+        native_paths.append(example_attempt / "native/save/input.save")
+    if args.start_build is not None:
+        native_paths.extend((example_attempt / "native/start.build", example_attempt / "start-build.record"))
+    for path in native_paths:
         if "=" in str(path) or len(os.fsencode(path)) >= 511:
             raise ValueError(f"Choose a shorter native path without '=': {path}")
 
@@ -366,6 +427,23 @@ def run(args):
     native = attempt / "native"
     scratch = attempt / "scratch"
     scratch.mkdir()
+    save = args.save.resolve() if args.save is not None else None
+    save_digest = save_copy = None
+    if save is not None:
+        save_digest = sha256(save)
+        save_copy = attempt / "input.save"
+        shutil.copyfile(save, save_copy)
+        if sha256(save_copy) != save_digest:
+            raise ValueError(f"Could not copy the save unchanged: {save}")
+    build_record = args.start_build.resolve() if args.start_build is not None else None
+    build_record_digest = build_record_copy = None
+    if build_record is not None:
+        build_record_digest = sha256(build_record)
+        build_record_copy = attempt / "start-build.record"
+        shutil.copyfile(build_record, build_record_copy)
+        if sha256(build_record_copy) != build_record_digest:
+            raise ValueError(
+                f"Could not copy the character record unchanged: {build_record}")
     binary = build / EXECUTABLE
     harness = build / "source" / adapter["entry_point"]
     env = {
@@ -383,6 +461,17 @@ def run(args):
         env.update(BORG_CORE=target.core, BORG_PROFILE=str(build / "source" / target.profile))
         flags = "exact"
         frontend_options = []
+    flag_parts = [] if flags == "-" else [flags]
+    if save_copy is not None:
+        env["SAVE_ROOT"] = str(attempt)
+        flag_parts.append("save=input.save")
+    if args.start_depth is not None:
+        flag_parts.append(f"start-depth={args.start_depth}")
+    if args.start_monsters is not None:
+        flag_parts.append(f"start-monsters={args.start_monsters}")
+    flags = ",".join(flag_parts) if flag_parts else "-"
+    if build_record_copy is not None:
+        frontend_options.extend(("-start-build", str(build_record_copy)))
     # The upstream Bash harness invokes python3 by name. Bind only that
     # command to the current interpreter and keep system PATH for other tools.
     command = [
@@ -396,9 +485,22 @@ def run(args):
         "keys": "native/keys.log",
         "messages": "native/messages.log", "state_log": "native/state.log",
     }
+    if save_copy is not None:
+        artifacts["starting_save"] = "native/save/input.save"
+    if build_record_copy is not None:
+        artifacts["starting_build"] = "native/start.build"
     binary_sha = receipt["binary_sha256"]
+    synthetic = save_copy is not None or args.start_depth is not None
+    birth = "fixed Human Warrior via borgh scripted native UI"
+    if save_copy is not None:
+        birth = "character loaded from supplied save"
+    elif build_record_copy is not None:
+        birth = "synthetic character from supplied build record"
+    elif args.start_depth is not None:
+        birth = "synthetic birth at requested depth"
     manifest = {
-        "schema": RUN_SCHEMA, "attempt": attempt.name, "operation": "fresh_run",
+        "schema": RUN_SCHEMA, "attempt": attempt.name,
+        "operation": "synthetic_run" if synthetic else "fresh_run",
         "tool": {"id": TOOL, "version": VERSION}, "specimen": str(specimen),
         "borg": target.borg, "engine": target.engine,
         "adapter": {**adapter, "harness_sha256": receipt["files_sha256"][f"source/{adapter['entry_point']}"]},
@@ -415,11 +517,33 @@ def run(args):
             "boundary": "world-turn increment via borgh -exact-turns",
         },
         "configuration": {
-            "birth": "fixed Human Warrior via borgh scripted native UI", "core": target.core,
+            "birth": birth, "core": target.core,
             "checkpoint_saves": False, "cheat_death": False, "respawn_winners": False,
             "calendar": "fixed by borgh",
         },
     }
+    if synthetic:
+        manifest["synthetic"] = True
+        conditions = {"synthetic": True}
+        if save_copy is not None:
+            conditions["save"] = {
+                "input": str(save),
+                "input_sha256": save_digest,
+                "copy": "input.save",
+                "harness_copy": "native/save/input.save",
+            }
+        if args.start_depth is not None:
+            conditions["start_depth"] = args.start_depth
+        if args.start_monsters is not None:
+            conditions["start_monsters"] = args.start_monsters
+        if build_record_copy is not None:
+            conditions["start_build"] = {
+                "input": str(build_record),
+                "input_sha256": build_record_digest,
+                "copy": "start-build.record",
+                "harness_copy": "native/start.build",
+            }
+        manifest["starting_conditions"] = conditions
     if target.profile:
         artifacts.update(
             harness_config="native/config.txt", effective_parameters="native/params.json",
@@ -443,6 +567,18 @@ def run(args):
             manifest["configuration"]["effective_parameters_sha256"] = reborn_parameters_sha256(
                 native, target.core, target.profile, profile_sha,
             )
+        if synthetic and (native / "summary.json").is_file():
+            summary = read_object(native / "summary.json")
+            observed = {
+                key: summary[key] for key in (
+                    "loaded", "loaded_turn", "synthetic", "synthetic_contract",
+                    "start_depth", "initial_depth", "start_build",
+                    "start_build_sha256", "dungeon_mode", "start_monsters",
+                    "start_monsters_requested", "start_monsters_placed",
+                ) if key in summary
+            }
+            if observed:
+                manifest["starting_conditions"]["observed"] = observed
     except (OSError, ValueError) as exc:
         manifest["error"] = str(exc)
         manifest.setdefault("outcome", {"harness_exit_code": code})["status"] = "harness_failure"
@@ -487,6 +623,13 @@ def main():
         parser.add_argument("--output-dir", type=Path, required=True, help="external root for unique attempts")
         parser.add_argument("--seed", type=int, required=True, help="unsigned 32-bit game seed")
         parser.add_argument("--turn-cap", type=int, required=True, help="absolute engine tick limit")
+        parser.add_argument("--save", type=Path, help="native Angband savefile to start from")
+        parser.add_argument("--start-depth", type=int,
+                            help="synthetic starting depth 1..999 (borg-reborn-rs only)")
+        parser.add_argument("--start-monsters", metavar="SPEC",
+                            help="named monsters NAME:COUNT[:DIST] joined by + (borg-reborn-rs only)")
+        parser.add_argument("--start-build", type=Path,
+                            help="character record file (borg-reborn-rs only; requires --start-depth)")
         parser.add_argument("--timeout", type=int, default=120, help="wall limit in seconds")
         parser.add_argument("--stall-timeout", type=int, default=30, help="key-log progress limit in seconds")
         args = parser.parse_args()
