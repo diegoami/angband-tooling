@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run paired synthetic scenarios through two specimens of one Borg."""
+"""Run paired scenarios through two specimens of one Borg."""
 
 import argparse
 import fcntl
@@ -15,6 +15,11 @@ import tempfile
 TOOLKIT = Path(__file__).resolve().parents[2]
 SCHEMA = "angband-tooling/scenario-suite/v1"
 RESULT_SCHEMA = "angband-tooling/scenario-suite-result/v1"
+INCIDENT_SCHEMA = "angband-tooling/recorded-incident/v1"
+RUN_SCHEMA = "angband-tooling/run/v1"
+FRAME_FORMAT = "angband-tooling/legacy-c-frames/v1"
+SAVE_FORMAT = "angband/native-vnla"
+KEEP_SAVE_RNG = {"policy": "preserve_loaded_engine_rng", "applied_after_load": False}
 MEASURED = {"turn_cap", "death", "completion"}
 TIMED_OUT = {"wall_timeout", "stalled", "stall_timeout"}
 LIMITS = {"unit": "absolute engine ticks"}
@@ -37,6 +42,117 @@ def integer(value, low, high, field):
     if type(value) is not int or not low <= value <= high:
         raise ValueError(f"{field} must be an integer in {low}..{high}")
     return value
+
+
+def outside_toolkit(path):
+    if any((parent / "components/scenario-suite/scenario-suite").is_file()
+           for parent in (path, *path.parents)):
+        raise ValueError("Choose an output directory outside the toolkit checkout")
+
+
+def recording_file(attempt, name):
+    relative = Path(name)
+    path = (attempt / relative).resolve()
+    if relative.is_absolute() or not path.is_relative_to(attempt) or not path.is_file():
+        raise ValueError(f"Expected a file inside the recording attempt: {name}")
+    return path
+
+
+def frame_evidence(path, checkpoint_tick, event_tick):
+    checksum = hashlib.sha256()
+    checkpoint_frame = last_frame = None
+    event_frame = None
+    with path.open("rb") as stream:
+        for line in stream:
+            checksum.update(line)
+            frame = json.loads(line)
+            if not isinstance(frame, dict):
+                raise ValueError("Expected a terminal frame object")
+            tick = integer(frame.get("turn"), 0, 0x7FFFFFFF, "frame tick")
+            if last_frame is None and frame.get("full") != 1:
+                raise ValueError("The recording must start with a full terminal frame")
+            if last_frame is not None and tick < last_frame:
+                raise ValueError("The recording has out-of-order frame ticks")
+            if tick <= checkpoint_tick:
+                checkpoint_frame = tick
+            if checkpoint_tick <= tick <= event_tick:
+                event_frame = {key: frame[key] for key in ("turn", "depth", "hp", "level")}
+            last_frame = tick
+    if checkpoint_frame is None or event_frame is None:
+        raise ValueError("The terminal recording does not cover the checkpoint and event")
+    return {"sha256": checksum.hexdigest(), "frame_at_or_before_checkpoint": checkpoint_frame,
+            "selected_event_frame": event_frame, "last_frame_tick": last_frame}
+
+
+def extract_incident(args):
+    attempt = args.attempt.resolve()
+    output = args.output_dir.resolve()
+    outside_toolkit(output)
+    if output.is_relative_to(attempt):
+        raise ValueError("Choose an output directory outside the source recording")
+    manifest_path = recording_file(attempt, "manifest.json")
+    manifest = read_object(manifest_path)
+    if (manifest["schema"] != RUN_SCHEMA or manifest["operation"] != "record"
+            or manifest["tool"]["id"] != "headless-runner-c"
+            or manifest["borg"]["id"] != "patched-borg-c"
+            or manifest["recording"]["frame_format"] != FRAME_FORMAT
+            or manifest["outcome"]["status"] not in MEASURED):
+        raise ValueError("Expected a completed patched-borg-c terminal recording")
+    seed = integer(manifest["seed"], 0, 0xFFFFFFFF, "recorded seed")
+    final_tick = integer(manifest["outcome"]["final_tick"], 2, 0x7FFFFFFF, "final tick")
+    event_tick = final_tick if args.event_tick is None else integer(args.event_tick, 2, final_tick, "event tick")
+    artifacts = manifest["artifacts"]
+    native_path = recording_file(attempt, artifacts["native_result"])
+    native = read_object(native_path)
+    if (native["outcome"] != manifest["outcome"]["status"] or native["states"][-1]["turn"] != final_tick
+            or native["build"]["binary_sha256"] != manifest["build"]["binary_sha256"]):
+        raise ValueError("The native result does not match the recording manifest")
+    checkpoint = next((state for state in reversed(native["states"]) if state["kind"] == "checkpoint"), None)
+    if checkpoint is None:
+        raise ValueError("The recording has no retained checkpoint")
+    tick = integer(checkpoint["turn"], 1, final_tick - 1, "checkpoint tick")
+    if tick > event_tick:
+        raise ValueError("The retained checkpoint is later than the selected event")
+    source_save = recording_file(attempt, "native/recent.save")
+    raw = source_save.read_bytes()
+    if not raw.startswith(b"SaveVNLA"):
+        raise ValueError("The retained checkpoint is not a native SaveVNLA save")
+    relative_frames = artifacts["terminal_frames"]
+    frames = frame_evidence(recording_file(attempt, relative_frames), tick, event_tick)
+    if args.event_tick is not None and frames["selected_event_frame"]["turn"] != event_tick:
+        raise ValueError(f"The recording has no frame at the requested event tick {event_tick}")
+    limits = manifest["stopping_rule"]
+    if limits["unit"] != LIMITS["unit"]:
+        raise ValueError("The recording must use absolute engine ticks")
+    definition = {
+        "schema": SCHEMA, "turn_cap": final_tick,
+        "timeout": integer(limits["wall_limit_seconds"], 1, 0x7FFFFFFF, "recorded wall limit"),
+        "stall_timeout": integer(limits["stall_limit_seconds"], 1, 0x7FFFFFFF, "recorded stall limit"),
+        "cases": [{"id": "incident", "seed": seed, "incident": "incident.json"}],
+    }
+    receipt = {
+        "schema": INCIDENT_SCHEMA, "kind": "recorded_c_checkpoint", "event_tick": event_tick,
+        "source": {
+            "attempt": str(attempt), "manifest_sha256": digest(manifest_path.read_bytes()),
+            "native_result_sha256": digest(native_path.read_bytes()),
+            "recording": {"path": relative_frames, "format": FRAME_FORMAT, **frames},
+            "tool": manifest["tool"], "borg": manifest["borg"], "engine": manifest["engine"],
+            "build": {key: manifest["build"][key] for key in ("receipt_sha256", "binary_sha256")},
+            "seed": seed, "outcome": manifest["outcome"],
+        },
+        "checkpoint": {"file": "checkpoint.save", "format": SAVE_FORMAT, "sha256": digest(raw),
+                       **{key: checkpoint[key] for key in ("turn", "depth", "hp", "level", "decisions")}},
+    }
+    output.mkdir(parents=True, exist_ok=True)
+    incident = Path(tempfile.mkdtemp(prefix="incident-", dir=output))
+    save = incident / "checkpoint.save"
+    save.write_bytes(raw)
+    save.chmod(0o400)
+    (incident / "incident.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    suite = incident / "suite.json"
+    suite.write_text(json.dumps(definition, indent=2) + "\n", encoding="utf-8")
+    print(suite)
+    return 0
 
 
 def specimens(left, right):
@@ -64,7 +180,7 @@ def specimens(left, right):
     return builds
 
 
-def definition(path, borg):
+def definition(path, build):
     spec = read_object(path)
     if spec.get("schema") != SCHEMA or not isinstance(spec.get("cases"), list) or not spec["cases"]:
         raise ValueError(f"{path} must declare {SCHEMA} and a nonempty cases list")
@@ -77,14 +193,18 @@ def definition(path, borg):
         name = entry["id"]
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", name) or name in cases:
             raise ValueError(f"Invalid or duplicate case ID: {name!r}")
-        kind = set(entry) & {"save", "synthetic"}
+        kind = set(entry) & {"save", "synthetic", "incident"}
         if len(kind) != 1 or set(entry) != {"id", "seed", *kind}:
-            raise ValueError(f"Case {name!r} needs id, seed, and exactly one of save or synthetic")
+            raise ValueError(f"Case {name!r} needs id, seed, and one of save, synthetic or incident")
         start = {"seed": integer(entry["seed"], 0, 0xFFFFFFFF, f"{name} seed")}
         if "save" in entry:
             start["save"] = str((path.parent / entry["save"]).resolve())
+        elif "incident" in entry:
+            if build["family"] != "c" or build["borg"]["id"] != "patched-borg-c":
+                raise ValueError("Recorded incidents require two patched-borg-c specimens")
+            start["incident"] = str((path.parent / entry["incident"]).resolve())
         else:
-            if borg != "borg-reborn-rs":
+            if build["borg"]["id"] != "borg-reborn-rs":
                 raise ValueError("Depth definitions require two Parametrized-Borg specimens")
             synthetic = entry["synthetic"]
             if not isinstance(synthetic, dict) or set(synthetic) - {"start_depth", "start_monsters", "start_build"}:
@@ -100,7 +220,31 @@ def definition(path, borg):
     return cases, limits
 
 
+def stage_incident(case_dir, start):
+    path = Path(start["incident"])
+    incident = read_object(path)
+    checkpoint = incident["checkpoint"]
+    if (incident["schema"] != INCIDENT_SCHEMA or incident["kind"] != "recorded_c_checkpoint"
+            or incident["source"]["borg"]["id"] != "patched-borg-c"
+            or incident["source"]["seed"] != start["seed"] or checkpoint["format"] != SAVE_FORMAT):
+        raise ValueError("The recorded incident does not match this case")
+    tick = integer(checkpoint["turn"], 1, 0x7FFFFFFF, "checkpoint tick")
+    raw = recording_file(path.parent, checkpoint["file"]).read_bytes()
+    checksum = digest(raw)
+    if checksum != checkpoint["sha256"]:
+        raise ValueError("Checkpoint bytes do not match the extracted incident receipt")
+    staged = case_dir / "input.save"
+    staged.write_bytes(raw)
+    staged.chmod(0o400)
+    return ["--save", str(staged), "--keep-save-rng"], {
+        "save": {"input_sha256": checksum, "starting_tick": tick, "loaded_tick": tick},
+        "random_state": KEEP_SAVE_RNG,
+    }
+
+
 def stage_start(case_dir, start):
+    if "incident" in start:
+        return stage_incident(case_dir, start)
     arguments = []
     expected = {}
     for option in ("save", "start_depth", "start_monsters", "start_build"):
@@ -152,6 +296,10 @@ def run_cell(root, cell_dir, build, seed, limits, arguments, expected):
         if build["family"] == "c":
             operation = "save_run"
             observed = {"save": {"input_sha256": manifest["save"]["input_sha256"]}}
+            if "random_state" in expected:
+                observed["save"].update(starting_tick=manifest["save"].get("starting_tick"),
+                                        loaded_tick=manifest["outcome"].get("start_tick"))
+                observed["random_state"] = manifest.get("random_state")
         else:
             operation = "synthetic_run"
             conditions = manifest["starting_conditions"]
@@ -159,7 +307,7 @@ def run_cell(root, cell_dir, build, seed, limits, arguments, expected):
             for key, value in expected.items():
                 actual = conditions[key]
                 observed[key] = {"input_sha256": actual["input_sha256"]} if isinstance(value, dict) else actual
-        matched = (manifest["schema"] == "angband-tooling/run/v1"
+        matched = (manifest["schema"] == RUN_SCHEMA
                    and manifest["operation"] == operation and manifest["borg"] == build["borg"]
                    and manifest["build"]["receipt_sha256"] == build["build_receipt_sha256"]
                    and manifest["seed"] == seed and observed == expected
@@ -192,10 +340,9 @@ def write_report(root, receipt):
 def run(args):
     suite_path = args.suite.resolve()
     builds = specimens(args.left, args.right)
-    cases, limits = definition(suite_path, builds["left"]["borg"]["id"])
+    cases, limits = definition(suite_path, builds["left"])
     output = args.output_dir.resolve()
-    if any((path / "components/scenario-suite/scenario-suite").is_file() for path in (output, *output.parents)):
-        raise ValueError("Choose an output directory outside the toolkit checkout")
+    outside_toolkit(output)
     output.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="suite-", dir=output))
     pairs = {name: {"start": start, "cells": {side: {"status": "planned"} for side in builds},
@@ -209,7 +356,7 @@ def run(args):
         try:
             arguments, expected = stage_start(case_dir, pair["start"])
             pair["expected_start"] = expected
-        except OSError as exc:
+        except (OSError, ValueError, KeyError, TypeError) as exc:
             pair["cells"] = {side: {"status": "rejected", "reason": str(exc)} for side in builds}
         else:
             for side, build in builds.items():
@@ -225,7 +372,7 @@ def run(args):
             if left["status"] == right["status"] == "measured":
                 pair["comparison"]["reason"] = "Runner stopping rules differ"
         write_report(root, receipt)
-    lines = ["# Paired synthetic scenarios", "", "| Case | Left | Right | Comparison |", "| --- | --- | --- | --- |"]
+    lines = ["# Paired scenarios", "", "| Case | Left | Right | Comparison |", "| --- | --- | --- | --- |"]
     for name, pair in pairs.items():
         cell_labels = [cell["outcome"] if cell["status"] == "measured" else cell["status"]
                        for cell in pair["cells"].values()]
@@ -236,7 +383,20 @@ def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["extract-incident"]:
+        parser = argparse.ArgumentParser(prog="scenario-suite extract-incident",
+                                         description="Extract a retained checkpoint for a recorded C Borg event")
+        parser.add_argument("--attempt", required=True, type=Path, help="source C recording attempt")
+        parser.add_argument("--event-tick", type=int, help="engine tick of a recorded frame (default: final tick)")
+        parser.add_argument("--output-dir", required=True, type=Path, help="external incident output root")
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            return extract_incident(args)
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            print(f"scenario-suite: {exc}", file=sys.stderr)
+            return 2
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     epilog="Use 'extract-incident' to prepare a recorded checkpoint.")
     parser.add_argument("--suite", required=True, type=Path)
     parser.add_argument("--left", required=True, type=Path, help="first specimen JSON")
     parser.add_argument("--right", required=True, type=Path, help="second specimen JSON")

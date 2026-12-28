@@ -18,7 +18,7 @@ storage, retries and explicit publication in
 | [Cemetery Manager](../components/cemetery-manager/README.md) | Offline import, list, and retrieval by stable case ID, with deduplication, relocation, and conflict checks. [#16](https://github.com/diegoami/angband-tooling/issues/16) · [PR #18](https://github.com/diegoami/angband-tooling/pull/18) |
 | [Legacy C frame viewer](../components/legacy-c-frame-viewer/README.md) | Offline terminal frame dumps by engine tick from plain or gzip-compressed legacy C recordings. [#4](https://github.com/diegoami/angband-tooling/issues/4) |
 | [Scenario Creator](../components/scenario-creator/README.md) | Seven authored scenarios with pinned comparisons, exploratory comparisons, and play and recording of generated saves. [#6](https://github.com/diegoami/angband-tooling/issues/6) · [#26](https://github.com/diegoami/angband-tooling/issues/26) · [#27](https://github.com/diegoami/angband-tooling/issues/27) |
-| [Scenario Suite](../components/scenario-suite/README.md) | Paired outcomes from two builds of the same Borg with matching synthetic starts and stopping rules. [#28](https://github.com/diegoami/angband-tooling/issues/28) |
+| [Scenario Suite](../components/scenario-suite/README.md) | Paired outcomes from two builds of the same Borg with matching starts and stopping rules. One recorded C encounter was extracted and replayed from its retained checkpoint. [#28](https://github.com/diegoami/angband-tooling/issues/28) |
 | [Zoo report](../components/zoo-report/README.md) | Offline counts from v1 attempt manifests, grouped by exact build, with qualification on C, borg-rs, and Parametrized-Borg output. [#7](https://github.com/diegoami/angband-tooling/issues/7) |
 | [Zoo suite](../components/zoo-suite/README.md) | Bounded two-build native C seeded pilot, with local and manual Actions entry points and start-pairing evidence. [#7](https://github.com/diegoami/angband-tooling/issues/7) |
 
@@ -30,7 +30,7 @@ storage, retries and explicit publication in
 | Recorder and player | Qualify recorder hooks, offline playback by format without an engine, and verified replay against exact executable, data, configuration and streams. Share readers when formats permit. [#4](https://github.com/diegoami/angband-tooling/issues/4) |
 | Save restore and takeover | Qualify compatible checkpoints, native save restoration and the interactive frontend. Preserve the original save and recording and test incompatible inputs. [#4](https://github.com/diegoami/angband-tooling/issues/4) |
 | Death reports, debuggers and evidence producers | Exercise C and Rust investigations, legacy and current offline inputs, missing streams, and live mismatches. Include Cemetery tools and the tracker's native C evidence suite on `task/c-evidence-tooling`. Preserve the distinction between synthetic checks, observed incidents and verified reruns. [#5](https://github.com/diegoami/angband-tooling/issues/5) |
-| Scenarios | Extract new incidents from recordings and qualify those inputs where they can be reproduced. [#6](https://github.com/diegoami/angband-tooling/issues/6) |
+| Scenarios | Qualify additional incident sources and recording formats with pinned builds. [#6](https://github.com/diegoami/angband-tooling/issues/6) |
 | Zoo statistics | Qualify a descriptive native/Neo comparison once a Neo runner is available. Preserve evidence identity, counts, exclusions and legacy missing fields in external output. [#7](https://github.com/diegoami/angband-tooling/issues/7) |
 
 ## Source inventory update, 28 December 2026
