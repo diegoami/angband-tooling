@@ -11,10 +11,11 @@ storage, retries and explicit publication in
 
 | Component | Delivered |
 | --- | --- |
-| [Rust headless runner](../components/headless-runner-rust/README.md) | Seeded fresh runs qualified on pinned borg-rs and Parametrized-Borg builds. See the [compatibility matrix](compatibility.md) for revisions, tick units, and selector checks. |
+| [Rust headless runner](../components/headless-runner-rust/README.md) | Seeded fresh runs and save starts on borg-rs and Parametrized-Borg. Parametrized-Borg also supports depth, monsters, and character records. [#25](https://github.com/diegoami/angband-tooling/issues/25) · [Compatibility](compatibility.md) |
 | [Save Manager](../components/save-manager/README.md) | Offline list, backup, verify, and restore with provenance. One pinned C build loaded and played the restored copy. [#15](https://github.com/diegoami/angband-tooling/issues/15) · [PR #19](https://github.com/diegoami/angband-tooling/pull/19) |
 | [Cemetery Manager](../components/cemetery-manager/README.md) | Offline import, list, and retrieval by stable case ID, with deduplication, relocation, and conflict checks. [#16](https://github.com/diegoami/angband-tooling/issues/16) · [PR #18](https://github.com/diegoami/angband-tooling/pull/18) |
-| [Scenario Creator](../components/scenario-creator/README.md) | Pinned `killpower-662` comparison with controls, plus exploratory comparisons across prepared C builds. [#6](https://github.com/diegoami/angband-tooling/issues/6) · [PR #31](https://github.com/diegoami/angband-tooling/pull/31) |
+| [Scenario Creator](../components/scenario-creator/README.md) | Seven authored scenarios with pinned comparisons, exploratory comparisons, and play and recording of generated saves. [#6](https://github.com/diegoami/angband-tooling/issues/6) · [#26](https://github.com/diegoami/angband-tooling/issues/26) · [#27](https://github.com/diegoami/angband-tooling/issues/27) |
+| [Scenario Suite](../components/scenario-suite/README.md) | Paired outcomes from two builds of the same Borg with matching synthetic starts and stopping rules. [#28](https://github.com/diegoami/angband-tooling/issues/28) |
 | [Zoo report](../components/zoo-report/README.md) | Offline counts from v1 attempt manifests, grouped by exact build, with fixture coverage and qualification on C and borg-rs output. [#7](https://github.com/diegoami/angband-tooling/issues/7) |
 | [Zoo suite](../components/zoo-suite/README.md) | Bounded two-build native C seeded pilot, with local and manual Actions entry points and start-pairing evidence. [#7](https://github.com/diegoami/angband-tooling/issues/7) |
 
@@ -26,7 +27,7 @@ storage, retries and explicit publication in
 | Recorder and player | Qualify recorder hooks, offline playback by format without an engine, and verified replay against exact executable, data, configuration and streams. Share readers when formats permit. [#4](https://github.com/diegoami/angband-tooling/issues/4) |
 | Save restore and takeover | Qualify compatible checkpoints, native save restoration and the interactive frontend. Preserve the original save and recording and test incompatible inputs. [#4](https://github.com/diegoami/angband-tooling/issues/4) |
 | Death reports, debuggers and evidence producers | Exercise C and Rust investigations, legacy and current offline inputs, missing streams, and live mismatches. Include Cemetery tools and the tracker's native C evidence suite on `task/c-evidence-tooling`. Preserve the distinction between synthetic checks, observed incidents and verified reruns. [#5](https://github.com/diegoami/angband-tooling/issues/5) |
-| Scenarios | Import the six remaining authored scenarios [#26](https://github.com/diegoami/angband-tooling/issues/26). Restore play and recording of generated saves [#27](https://github.com/diegoami/angband-tooling/issues/27). Run paired suites of generated starts or saved incidents [#28](https://github.com/diegoami/angband-tooling/issues/28). |
+| Scenarios | Extract new incidents from recordings and qualify those inputs where they can be reproduced. [#6](https://github.com/diegoami/angband-tooling/issues/6) |
 | Zoo statistics | Qualify real Parametrized-Borg output and a descriptive native/Neo comparison once a Neo runner is available. Preserve evidence identity, counts, exclusions and legacy missing fields in external output. [#7](https://github.com/diegoami/angband-tooling/issues/7) |
 
 ## Source inventory update, 28 December 2026

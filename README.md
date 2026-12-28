@@ -13,7 +13,8 @@ with `--borg` and a local, pinned build with `--specimen`.
 | [headless-runner-rust](components/headless-runner-rust/README.md) | Seeded fresh runs plus synthetic save, depth, monster and character-record starts on pinned borg-rs and Parametrized-Borg, the Borg built for gameplay parameter tuning |
 | [zoo-report](components/zoo-report/README.md) | Offline attempt counts by Borg and exact build from C and Rust runner manifests |
 | [zoo-suite](components/zoo-suite/README.md) | Bounded native C seed suite with raw attempts and an offline report |
-| [scenario-creator](components/scenario-creator/README.md) | Generated native C scenario saves compared on pinned before and after builds with controls and incompatible-target rejection, or explored on any prepared C builds |
+| [scenario-creator](components/scenario-creator/README.md) | Generate native C scenario saves for pinned or exploratory comparison, terminal play, and recording |
+| [scenario-suite](components/scenario-suite/README.md) | Paired outcomes on two pinned builds of the same Borg from identical synthetic starts |
 | headless-runner-neo | Planned for the original Neo Borg and Mandos |
 
 The [compatibility table](docs/compatibility.md) tracks evidence by operation,
