@@ -53,6 +53,13 @@ observable outcomes on the new pairs, and retain the observed identical-log
 controls. The [qualification table](README.md#authored-scenario-imports)
 describes the changes between pins and the results they support.
 
+## Pending upstream fix scenario
+
+`ownfoe-721/savegen.c` and `ownfoe-721/saveplay.c` adapt the tracker’s
+in-memory evidence to generate a native save and replay disposable copies.
+The [fixture README](fixtures/ownfoe-721/README.md#provenance) identifies
+the pinned tracker source, save scaffolding, and profile.
+
 ## Runner
 
 The `scenario-creator` runner is adapted from

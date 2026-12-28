@@ -1,0 +1,18 @@
+{
+  "schema": "angband-tooling/scenario/v1",
+  "name": "ownfoe-721",
+  "issue": "https://github.com/diegoami/neo-angband-tracker/issues/721",
+  "provenance": {
+    "scenario_repository": "https://github.com/diegoami/neo-angband-tracker",
+    "scenario_revision": "ff66a9c9a26e53e552b8ceadae13284fdb8fba33",
+    "scenario_path": "docs/audit/c-reports/ownfoe-721/scenario.c",
+    "patch": "https://github.com/diegoami/neo-angband-tracker/pull/722",
+    "patch_revision": "a42206c72410bec07aad23e9e35ee9299037e176",
+    "upstream_revision": "df767401d73577d5164d635fe8203eb5c95d0470"
+  },
+  "cases": {
+    "under": {"save": "ownfoe-721-under.sav"},
+    "elsewhere": {"save": "ownfoe-721-elsewhere.sav"},
+    "visible": {"save": "ownfoe-721-visible.sav"}
+  }
+}
