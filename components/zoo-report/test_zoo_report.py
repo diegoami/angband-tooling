@@ -97,6 +97,32 @@ class ZooReportTest(unittest.TestCase):
             "All attempts": [3, 3, 0, 0, 0, 0, 0, 0, 0, 0],
         })
 
+    def test_parametrized_borg_synthetic_cap_stays_out_of_fresh_counts(self):
+        root = self.work / "runs"
+        manifest = json.loads((FIXTURE / "rust/attempt-stall/manifest.json").read_text())
+        manifest["tool"]["version"] = "0.3.0"
+        manifest["borg"]["id"] = "borg-reborn-rs"
+        manifest["outcome"] = {"status": "turn_cap", "final_tick": 1000, "borg_decisions": 110}
+        for operation, extra in (
+            ("fresh_run", {}),
+            ("synthetic_run", {"synthetic": True, "starting_conditions": {
+                "synthetic": True, "start_depth": 5, "start_monsters": "floating_eye:2",
+            }}),
+        ):
+            attempt = root / f"attempt-{operation}"
+            attempt.mkdir(parents=True)
+            (attempt / "manifest.json").write_text(json.dumps({
+                **manifest, "attempt": attempt.name, "operation": operation, **extra,
+            }))
+
+        report = self.read_report(root)
+        self.assertEqual(rows(report), {
+            "Build 1": [1, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+            "Unassigned": [1, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            "All attempts": [2, 0, 1, 0, 0, 0, 0, 0, 0, 1],
+        })
+        self.assertIn("`synthetic_run` | — | Unsupported |", report)
+
 
 if __name__ == "__main__":
     unittest.main()
