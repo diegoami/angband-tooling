@@ -85,7 +85,7 @@ def resolve_scenario(name):
     return scenario
 
 
-def load_manifest(scenario):
+def load_manifest(scenario, *, allow_draft=False):
     path = scenario / "scenario.json"
     manifest = read_object(path)
     if manifest.get("schema") != MANIFEST_SCHEMA:
@@ -93,27 +93,32 @@ def load_manifest(scenario):
     name = manifest.get("name", scenario.name)
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         raise ValueError("scenario name must use lowercase letters, digits and hyphens")
+    manifest["name"] = name
+    pinned = any(field in manifest for field in ("repositories", "builds", "generator"))
+    if not pinned and not allow_draft:
+        raise ValueError("This scenario has no build pins. Use explore or add pins and expectations")
     repositories = manifest.get("repositories")
-    builds = manifest.get("builds")
-    if not isinstance(repositories, dict) or not isinstance(builds, dict) or not builds:
-        raise ValueError("specify repositories and at least one build")
-    if manifest.get("generator") not in builds:
-        raise ValueError("generator must name one of the builds")
-    if not all(re.fullmatch(r"[a-z0-9][a-z0-9-]*", label) for label in builds):
-        raise ValueError("build labels must use lowercase letters, digits and hyphens")
-    for label, build in builds.items():
-        if not isinstance(build, dict) or build.get("repository") not in SOURCES:
-            raise ValueError(f"build {label} must select one of {', '.join(SOURCES)}")
-        if not re.fullmatch(r"[a-f0-9]{40}", build.get("revision", "")):
-            raise ValueError(f"build {label} must name a full 40-hex commit SHA")
-        repository = build["repository"]
-        if repositories.get(repository) != SOURCES[repository]:
-            raise ValueError(f"repositories must map {repository} to {SOURCES[repository]}")
-        if "upstream_revision" in build and not re.fullmatch(
-                r"[a-f0-9]{40}", build.get("upstream_revision", "")):
-            raise ValueError(f"build {label} upstream_revision must be a full 40-hex SHA")
+    builds = manifest.get("builds", {})
+    if pinned:
+        if not isinstance(repositories, dict) or not isinstance(builds, dict) or not builds:
+            raise ValueError("specify repositories and at least one build")
+        if manifest.get("generator") not in builds:
+            raise ValueError("generator must name one of the builds")
+        if not all(re.fullmatch(r"[a-z0-9][a-z0-9-]*", label) for label in builds):
+            raise ValueError("build labels must use lowercase letters, digits and hyphens")
+        for label, build in builds.items():
+            if not isinstance(build, dict) or build.get("repository") not in SOURCES:
+                raise ValueError(f"build {label} must select one of {', '.join(SOURCES)}")
+            if not re.fullmatch(r"[a-f0-9]{40}", build.get("revision", "")):
+                raise ValueError(f"build {label} must name a full 40-hex commit SHA")
+            repository = build["repository"]
+            if repositories.get(repository) != SOURCES[repository]:
+                raise ValueError(f"repositories must map {repository} to {SOURCES[repository]}")
+            if "upstream_revision" in build and not re.fullmatch(
+                    r"[a-f0-9]{40}", build.get("upstream_revision", "")):
+                raise ValueError(f"build {label} upstream_revision must be a full 40-hex SHA")
     config = manifest.get("borg_config", "borg.txt")
-    if not isinstance(config, Path.__class__) and not isinstance(config, str):
+    if not isinstance(config, str):
         raise ValueError("borg_config must be a path relative to the scenario")
     config_path = Path(config)
     if config_path.is_absolute() or ".." in config_path.parts:
@@ -125,12 +130,18 @@ def load_manifest(scenario):
         raise ValueError("specify at least one case")
     if not all(re.fullmatch(r"[a-z0-9][a-z0-9-]*", mode) for mode in cases):
         raise ValueError("case names must use lowercase letters, digits and hyphens")
+    if not all(isinstance(case, dict) for case in cases.values()):
+        raise ValueError("each case must contain an object with a save name")
     saves = [case.get("save") for case in cases.values()]
     if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name or "") for name in saves):
         raise ValueError("save names must be simple filenames")
     if len(set(saves)) != len(saves):
         raise ValueError("save names must be unique")
     for mode, case in cases.items():
+        if not pinned:
+            if "expect" in case:
+                raise ValueError(f"case {mode} must declare build pins before adding expectations")
+            continue
         expect = case.get("expect")
         if not isinstance(expect, dict) or set(expect) != set(builds):
             raise ValueError(f"case {mode} needs expectations for every build")
@@ -361,6 +372,9 @@ def savefile_problem(path):
 def prepare(args):
     build = args.build.resolve()
     outside_toolkit(build)
+    scenario = resolve_scenario(args.scenario)
+    manifest = load_manifest(scenario, allow_draft=True)
+    config = manifest.get("borg_config", "borg.txt")
     if args.upstream_revision and not re.fullmatch(r"[0-9a-f]{40}", args.upstream_revision):
         raise ValueError("--upstream-revision must be a full 40-hex commit SHA")
     if build.exists():
@@ -430,18 +444,19 @@ def prepare(args):
         fixture = build / "build" / "fixture"
         fixture.mkdir(parents=True)
         for name in FIXTURE_SOURCES:
-            shutil.copyfile(FIXTURES / DEFAULT_SCENARIO / name, fixture / name)
+            shutil.copyfile(scenario / name, fixture / name)
         receipt = {
             "schema": BUILD_SCHEMA,
             "source_repository": {"id": args.repo, "url": SOURCES[args.repo]},
             "source_commit": commit,
             "source_provenance": provenance,
-            "scenario": DEFAULT_SCENARIO,
+            "scenario": manifest["name"],
             "tools_sha256": {
                 "scenario-creator": sha256(Path(__file__)),
                 "scenario-targets.cmake": sha256(TARGETS),
-                **{name: sha256(FIXTURES / DEFAULT_SCENARIO / name)
-                   for name in (*FIXTURE_SOURCES, "borg.txt", "scenario.json")},
+                **{name: sha256(fixture / name) for name in FIXTURE_SOURCES},
+                "borg.txt": sha256(scenario / config),
+                "scenario.json": sha256(scenario / "scenario.json"),
             },
             "compiler": subprocess.check_output(["cc", "--version"], text=True).splitlines()[0],
             "platform": subprocess.check_output(["uname", "-sm"], text=True).strip(),
@@ -686,7 +701,7 @@ def compare(args):
 def explore(args):
     """Generate each case once and inspect any prepared builds without pins."""
     scenario = resolve_scenario(args.scenario)
-    manifest = load_manifest(scenario)
+    manifest = load_manifest(scenario, allow_draft=True)
     builds = {}
     for value in args.build:
         label, separator, path = value.partition("=")
@@ -754,7 +769,7 @@ def explore(args):
         repository = receipt["source_repository"]
         upstream = receipt.get("upstream_revision")
         if not upstream:
-            for declared in manifest["builds"].values():
+            for declared in manifest.get("builds", {}).values():
                 if (declared["repository"] == repository["id"]
                         and declared["revision"] == receipt["source_commit"]):
                     upstream = declared.get("upstream_revision")
@@ -1258,6 +1273,8 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
 
     prep = sub.add_parser("prepare", help="build a pinned game with the scenario fixture targets")
+    prep.add_argument("--scenario", default=DEFAULT_SCENARIO,
+                      help="fixture to compile during preparation (default: %(default)s)")
     prep.add_argument("--repo", default=PATCHED_BORG, choices=tuple(SOURCES),
                       help="permitted game repository (default: %(default)s)")
     prep.add_argument("--revision", help="commit in the selected repository (default: its HEAD)")

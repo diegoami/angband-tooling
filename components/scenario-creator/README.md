@@ -60,14 +60,15 @@ must come from, and the runner rejects anything else.
 ## Public commands
 
 ```sh
-scenario-creator prepare [--repo patched-borg-c|angband] [--revision SHA]
+scenario-creator prepare [--scenario NAME|PATH] [--repo patched-borg-c|angband] [--revision SHA]
                          [--upstream-revision SHA]
                          [--source DIR] [--jobs N] --build DIR
 ```
 
 Fetches the pinned revision from the selected permitted repository (or a
 local checkout with `--source`, fetching disabled), exports it, compiles
-the game and the scenario fixture targets, and writes a `build.json`
+the game and the selected scenario's fixture targets (`killpower-662` by
+default), and writes a `build.json`
 receipt recording the source pin, provenance, compiler, platform, and
 binary, game-data and **source-tree** hashes — the fixture programs
 compile from that exported tree, so every comparison first verifies the
@@ -75,7 +76,8 @@ tree is still the prepared state; an edit under the build's `source/src`
 after prepare is rejected instead of measured. Omit `--revision` to
 build the repository's current HEAD. The build directory is reusable:
 the fixture programs are recompiled from the active scenario before
-every comparison, under the same lock as the build itself. `--upstream-revision`
+every comparison. Both commands acquire `/tmp/angband-validation.lock`
+internally. `--upstream-revision`
 optionally records an upstream Angband base SHA in the receipt for builds
 whose tree does not carry it; `explore` records that in `engine.upstream_revision`
 (and also falls back to a scenario manifest build with the same repository
@@ -110,7 +112,8 @@ scenario-creator explore --scenario NAME|PATH --generator LABEL
 ```
 
 Runs an exploratory comparison against one or more prepared C builds with
-free labels; `--generator` names one of the `--build` labels, and build
+free labels. It accepts a draft manifest with no build pins or expected
+results. `--generator` names one of the `--build` labels, and build
 directories must be distinct. It still
 validates every receipt, executable, game data and exported source-tree
 hash through `check_build(manifest=None)`, which skips only the manifest's
@@ -499,16 +502,112 @@ save and the pinned assertion mismatch matched the manifest.
 
 ## Authoring a scenario
 
-A scenario is a directory containing `scenario.json`,
-`savegen.c`, `saveplay.c` and `borg.txt`. The manifest declares
-`angband-tooling/scenario/v1`: the `repositories` map, each `builds`
-label with its repository, full revision and optional upstream Angband
-revision, the `generator` build label, the `borg_config` path, the
-`cases` (each with a save name and a per-build `expect` of an assertion
-count and log patterns), and `identical_logs` triples. The bundled
-fixture's README documents the loop; the original authoring guide is the
-historical
-[scenario creator README](https://github.com/diegoami/angband-scenario-creator/blob/7673c88a27e1b3313aea2a4cd060a52185198604/README.md).
+A scenario is a directory containing `scenario.json`, `savegen.c`,
+`saveplay.c` and `borg.txt`. Write the generator to set up the smallest
+state that reaches the changed behavior and the observer to log a specific
+outcome from that state. Include a nearby control where the outcome should
+stay the same. The bundled [fixture README](fixtures/killpower-662/README.md)
+and the [original authoring guide](https://github.com/diegoami/angband-scenario-creator/blob/7673c88a27e1b3313aea2a4cd060a52185198604/README.md)
+show how to implement both C programs.
+
+A draft manifest needs the schema and the case-to-save mapping. It can
+also record the tracker issue and fixture provenance. `borg_config`
+defaults to `borg.txt`.
+
+```json
+{
+  "schema": "angband-tooling/scenario/v1",
+  "name": "flowkillhall-upstream",
+  "issue": "https://github.com/diegoami/neo-angband-tracker/issues/98",
+  "cases": {
+    "leak": {"save": "fk98-leak"},
+    "reverse": {"save": "fk98-reverse"},
+    "hall": {"save": "fk98-hall"},
+    "hallctl": {"save": "fk98-hallctl"}
+  }
+}
+```
+
+### Qualify a tracker fix for upstream Angband
+
+Start from the upstream commit the fix targets. Apply the tracker patch
+and commit it locally in an Angband checkout outside the toolkit. Use
+`prepare --scenario` to compile the authored fixture on each commit, then
+`explore` to give both builds copies of the same save per case. Check
+`setup_ok`, each observation's `loaded` and `save_copy_unchanged` fields,
+the outcome lines, and the control log comparisons. Native assertion
+differences are evidence to inspect even when `explore` exits 0. If a
+build rejects the save or the fixture fails to compile, the report records
+the failure per build and case.
+
+The following reproduces the workflow on the [tracker's hallway fix](https://github.com/diegoami/neo-angband-tracker/issues/98).
+To recreate the before-submission step, it exports the patch from the
+[landed upstream commit](https://github.com/angband/angband/commit/380ab30383abd8e8d184882c96d689d83f6fec86).
+For a pending fix, use its patch and the upstream base it applies to.
+The example reuses the attributed `flowkillhall-98` fixture already in the
+toolkit. The tracker is the source of the issue and configuration provenance.
+
+```sh
+runner="$toolkit/components/scenario-creator/scenario-creator"
+fixture="$toolkit/components/scenario-creator/fixtures/flowkillhall-98"
+base=c14fa18b0c94c29904ce834f243a5d2af1152935
+landed=380ab30383abd8e8d184882c96d689d83f6fec86
+
+git init -q "$work/angband"
+git -C "$work/angband" fetch --depth=2 --no-tags https://github.com/angband/angband.git "$landed"
+git -C "$work/angband" checkout --detach "$base"
+git -C "$work/angband" diff --binary "$base" "$landed" > "$work/flowkillhall.patch"
+git -C "$work/angband" apply --index "$work/flowkillhall.patch"
+git -C "$work/angband" commit -m 'Apply the hallway fix to its upstream base'
+candidate=$(git -C "$work/angband" rev-parse HEAD)
+test "$(git -C "$work/angband" rev-parse "$candidate^{tree}")" = \
+     "$(git -C "$work/angband" rev-parse "$landed^{tree}")"
+
+draft="$work/flowkillhall-upstream"
+mkdir -p "$draft"
+cp "$fixture/savegen.c" "$fixture/saveplay.c" "$fixture/borg.txt" "$draft/"
+jq '.name = "flowkillhall-upstream" | del(.repositories, .builds, .generator, .identical_logs) |
+    del(.cases[].expect)' "$fixture/scenario.json" > "$draft/scenario.json"
+"$runner" prepare --repo angband --source "$work/angband" --revision "$base" \
+  --scenario "$draft" --build "$work/base-build" --jobs 6
+"$runner" prepare --repo angband --source "$work/angband" --revision "$candidate" \
+  --upstream-revision "$base" --scenario "$draft" --build "$work/candidate-build" --jobs 6
+"$runner" prepare --repo angband --revision "$landed" \
+  --scenario "$draft" --build "$work/landed-build" --jobs 6
+"$runner" explore --scenario "$draft" --generator before \
+  --build "before=$work/base-build" --build "candidate=$work/candidate-build" \
+  --build "landed=$work/landed-build" --output-dir "$work/explore-final" --jobs 6
+```
+
+For a repeatable qualification, add the canonical `repositories` map,
+each `builds` label with its repository and full commit SHA, the
+`generator` label, and each case's `expect` with its per-build assertion
+count and log patterns. Add `identical_logs` triples for the unchanged
+controls. `run` and `observe` require the pins. The example's upstream
+observations matched the bundled fixture's existing expectations, so the
+qualification can reuse them with the upstream pins.
+
+```sh
+qualified="$work/flowkillhall-qualified"
+mkdir -p "$qualified"
+cp "$draft/savegen.c" "$draft/saveplay.c" "$draft/borg.txt" "$qualified/"
+jq --arg base "$base" --arg fix "$landed" '
+  .name = "flowkillhall-upstream" |
+  .repositories = {"angband": "https://github.com/angband/angband"} |
+  .builds.base = {repository: "angband", revision: $base} |
+  .builds.fix = {repository: "angband", revision: $fix}
+' "$fixture/scenario.json" > "$qualified/scenario.json"
+"$runner" run --scenario "$qualified" --build "base=$work/base-build" \
+  --build "fix=$work/landed-build" --output-dir "$work/qualification" --jobs 6
+```
+
+On Linux x86-64 with Debian GCC 14.2.0 and CMake 3.31.10, the draft
+generated four saves and loaded all 12 disposable copies unchanged.
+`leak` changed from `flowed=0` to `flowed=1` and `hall` changed from
+`flowed=1` to `flowed=0`. Both controls (`reverse` and `hallctl`) had
+byte-identical logs across all three builds. The local candidate's logs
+matched the landed build on all four cases. The separate pinned `run`
+matched all eight expectations and both byte-identical controls.
 
 ## Limitations
 
@@ -527,8 +626,7 @@ historical
 - The runner compares behavior through the fixture observer; it does
   not measure population survival or progress, and neither `run` nor
   `explore` publishes anywhere. `explore` reports observed differences
-  without deciding pass/fail and still requires a scenario manifest with
-  cases and fixture sources; only the build repository/revision pins and
-  expected patterns are ignored. Attribution and the update owner are in
+  without deciding pass/fail and requires a scenario manifest with cases
+  and fixture sources. Attribution and the update owner are in
   [ATTRIBUTION.md](ATTRIBUTION.md). See the [compatibility table](../../docs/compatibility.md)
   for qualified builds and operations.
