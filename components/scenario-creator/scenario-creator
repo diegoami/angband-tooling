@@ -284,11 +284,12 @@ def current_fixture_hashes(build):
     fixture = Path(build) / "build" / "fixture"
     binaries = Path(build) / "build" / "game"
     try:
-        sources = {name: sha256(fixture / name) for name in FIXTURE_SOURCES}
-        binary_hashes = {
-            f"scenario-{phase}": sha256(binaries / f"scenario-{phase}")
-            for phase in ("savegen", "saveplay")
-        }
+        with locked():
+            sources = {name: sha256(fixture / name) for name in FIXTURE_SOURCES}
+            binary_hashes = {
+                f"scenario-{phase}": sha256(binaries / f"scenario-{phase}")
+                for phase in ("savegen", "saveplay")
+            }
     except OSError:
         return None, None
     return sources, binary_hashes
